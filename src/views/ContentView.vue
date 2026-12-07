@@ -716,6 +716,7 @@ function openTopicResult(topic: Topic) {
       <nav class="content-navigation" aria-label="Navegação principal">
         <RouterLink to="/">Visão geral</RouterLink>
         <RouterLink to="/content">Conteúdo</RouterLink>
+        <RouterLink to="/review">Revisão</RouterLink>
         <RouterLink to="/planning">Planejamento</RouterLink>
         <RouterLink to="/questions">Questões</RouterLink>
       </nav>
@@ -1101,11 +1102,30 @@ function openTopicResult(topic: Topic) {
                   </small>
                 </button>
                 <span
+                  v-if="topic.status !== 'review_pending'"
                   class="topic-status-label"
                   :class="`topic-status-label--${topic.status}`"
                 >
                   {{ statusLabel(topic.status) }}
                 </span>
+                <button
+                  v-else
+                  class="topic-status-label topic-status-label--review_pending topic-status-label--action"
+                  type="button"
+                  :aria-label="`Iniciar revisão de ${topic.name}`"
+                  :title="`Gerar flashcards e revisar ${topic.name}`"
+                  @click="
+                    router.push({
+                      name: 'review',
+                      query: { topicId: topic.id },
+                    })
+                  "
+                >
+                  {{ statusLabel(topic.status) }}
+                  <span class="material-symbols-rounded" aria-hidden="true">
+                    arrow_forward
+                  </span>
+                </button>
                 <div class="topic-actions">
                   <button
                     v-if="topic.status !== 'not_started'"

@@ -488,6 +488,7 @@ onMounted(loadQuestions);
       <nav class="content-navigation" aria-label="Navegação principal">
         <RouterLink to="/">Visão geral</RouterLink>
         <RouterLink to="/content">Conteúdo</RouterLink>
+        <RouterLink to="/review">Revisão</RouterLink>
         <RouterLink to="/planning">Planejamento</RouterLink>
         <RouterLink to="/questions">Questões</RouterLink>
       </nav>

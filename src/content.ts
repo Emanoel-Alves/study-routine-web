@@ -46,19 +46,31 @@ export interface Flashcard {
   answer: string;
 }
 
+export interface ReviewFlashcard extends Flashcard {
+  repetitions: number;
+  intervalSeconds: number;
+  easeFactor: number;
+  dueAt: string;
+  lastReviewedAt: string | null;
+}
+
 const flashcardSessionPrefix = "study-routine-flashcards:v1\n";
+const reviewDeckPrefix = "study-routine-review:v1\n";
 
 export function serializeFlashcardSession(cards: Flashcard[]): string {
   return `${flashcardSessionPrefix}${JSON.stringify({ version: 1, cards })}`;
 }
 
 export function parseFlashcardSession(value: string): Flashcard[] | null {
-  if (!value.startsWith(flashcardSessionPrefix)) return null;
+  const prefix = value.startsWith(flashcardSessionPrefix)
+    ? flashcardSessionPrefix
+    : value.startsWith(reviewDeckPrefix)
+      ? reviewDeckPrefix
+      : null;
+  if (!prefix) return null;
 
   try {
-    const parsed: unknown = JSON.parse(
-      value.slice(flashcardSessionPrefix.length),
-    );
+    const parsed: unknown = JSON.parse(value.slice(prefix.length));
     if (
       !isRecord(parsed) ||
       parsed.version !== 1 ||
@@ -98,7 +110,78 @@ export function isFlashcardSessionMaterial(
 ): boolean {
   return (
     material.type === "document" &&
-    material.text.startsWith(flashcardSessionPrefix)
+    (material.text.startsWith(flashcardSessionPrefix) ||
+      material.text.startsWith(reviewDeckPrefix))
+  );
+}
+
+export function serializeReviewDeck(cards: ReviewFlashcard[]): string {
+  return `${reviewDeckPrefix}${JSON.stringify({ version: 1, cards })}`;
+}
+
+export function parseReviewDeck(value: string): ReviewFlashcard[] | null {
+  if (!value.startsWith(reviewDeckPrefix)) return null;
+
+  try {
+    const parsed: unknown = JSON.parse(value.slice(reviewDeckPrefix.length));
+    if (
+      !isRecord(parsed) ||
+      parsed.version !== 1 ||
+      !Array.isArray(parsed.cards) ||
+      parsed.cards.length === 0
+    ) {
+      return null;
+    }
+
+    const cards: ReviewFlashcard[] = [];
+    for (const card of parsed.cards) {
+      if (
+        !isRecord(card) ||
+        typeof card.id !== "string" ||
+        !card.id ||
+        typeof card.question !== "string" ||
+        !card.question.trim() ||
+        typeof card.answer !== "string" ||
+        !card.answer.trim() ||
+        typeof card.repetitions !== "number" ||
+        !Number.isInteger(card.repetitions) ||
+        card.repetitions < 0 ||
+        typeof card.intervalSeconds !== "number" ||
+        !Number.isFinite(card.intervalSeconds) ||
+        card.intervalSeconds < 0 ||
+        typeof card.easeFactor !== "number" ||
+        !Number.isFinite(card.easeFactor) ||
+        card.easeFactor < 1.3 ||
+        typeof card.dueAt !== "string" ||
+        Number.isNaN(Date.parse(card.dueAt)) ||
+        (card.lastReviewedAt !== null &&
+          (typeof card.lastReviewedAt !== "string" ||
+            Number.isNaN(Date.parse(card.lastReviewedAt))))
+      ) {
+        return null;
+      }
+      cards.push({
+        id: card.id,
+        question: card.question,
+        answer: card.answer,
+        repetitions: card.repetitions,
+        intervalSeconds: card.intervalSeconds,
+        easeFactor: card.easeFactor,
+        dueAt: card.dueAt,
+        lastReviewedAt: card.lastReviewedAt,
+      });
+    }
+    return cards;
+  } catch {
+    return null;
+  }
+}
+
+export function isReviewDeckMaterial(
+  material: Pick<Material, "type" | "text">,
+): boolean {
+  return (
+    material.type === "document" && material.text.startsWith(reviewDeckPrefix)
   );
 }
 
@@ -204,6 +287,19 @@ export function updateTopic(
     method: "PATCH",
     body: jsonBody(input),
   });
+}
+
+export function updateTopicReviewSchedule(
+  topicId: string,
+  dueAt: string | null,
+): Promise<Topic> {
+  return requestApi(
+    `/api/topics/${encodeURIComponent(topicId)}/review-schedule`,
+    {
+      method: "POST",
+      body: jsonBody({ dueAt }),
+    },
+  );
 }
 
 export function deleteTopic(

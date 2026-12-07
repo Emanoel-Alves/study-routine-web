@@ -1492,6 +1492,31 @@ h1 {
   white-space: nowrap;
 }
 
+.topic-status-label--action {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: 0;
+  cursor: pointer;
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 650;
+  line-height: 1.2;
+}
+
+.topic-status-label--action:hover {
+  filter: brightness(0.96);
+}
+
+.topic-status-label--action:focus-visible {
+  outline: 3px solid var(--color-primary);
+  outline-offset: 2px;
+}
+
+.topic-status-label--action .material-symbols-rounded {
+  font-size: 15px;
+}
+
 .topic-status-label--in_progress {
   background: #fff5df;
   color: #765719;

@@ -6,6 +6,7 @@ import NotFoundView from "./views/NotFoundView.vue";
 import OverviewView from "./views/OverviewView.vue";
 import PlanningView from "./views/PlanningView.vue";
 import QuestionsView from "./views/QuestionsView.vue";
+import ReviewView from "./views/ReviewView.vue";
 
 const router = createRouter({
   history: createWebHashHistory(import.meta.env.BASE_URL),
@@ -26,6 +27,12 @@ const router = createRouter({
       path: "/planning",
       name: "planning",
       component: PlanningView,
+      meta: { requiresAuth: true },
+    },
+    {
+      path: "/review",
+      name: "review",
+      component: ReviewView,
       meta: { requiresAuth: true },
     },
     {

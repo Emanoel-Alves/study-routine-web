@@ -1,6 +1,10 @@
 import { flushPromises, mount } from "@vue/test-utils";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { createMaterial, parseFlashcardSession } from "../content";
+import {
+  createMaterial,
+  parseReviewDeck,
+  updateTopicReviewSchedule,
+} from "../content";
 import {
   askTopic,
   generateTopicFlashcards,
@@ -24,7 +28,11 @@ vi.mock("../ai", () => ({
 
 vi.mock("../content", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../content")>();
-  return { ...actual, createMaterial: vi.fn() };
+  return {
+    ...actual,
+    createMaterial: vi.fn(),
+    updateTopicReviewSchedule: vi.fn(),
+  };
 });
 
 vi.mock("mermaid", () => ({
@@ -113,8 +121,10 @@ describe("TopicAiPanel", () => {
   });
 
   it("renders a topic answer with source links", async () => {
+    const markdownAnswer =
+      "## Resumo\n\n**A normalização** reduz redundâncias.\n\n- Evita dados repetidos.";
     vi.mocked(askTopic).mockResolvedValue({
-      answer: "A normalização reduz redundâncias.",
+      answer: markdownAnswer,
       model: "gemini-3.8-flash",
       sources: [
         {
@@ -137,7 +147,13 @@ describe("TopicAiPanel", () => {
     await flushPromises();
 
     expect(askTopic).toHaveBeenCalledWith("topic-1", "O que é normalização?");
+    expect(generateTopicFlashcards).not.toHaveBeenCalled();
     expect(wrapper.text()).toContain("A normalização reduz redundâncias.");
+    expect(wrapper.get(".topic-ai-answer-markdown h2").text()).toBe("Resumo");
+    expect(wrapper.get(".topic-ai-answer-markdown strong").text()).toBe(
+      "A normalização",
+    );
+    expect(wrapper.findAll(".topic-ai-answer-markdown li")).toHaveLength(1);
     expect(wrapper.get(".topic-ai-sources a").attributes("href")).toBe(
       "https://example.com/database",
     );
@@ -146,6 +162,65 @@ describe("TopicAiPanel", () => {
     expect(wrapper.get(".topic-ai-model").text()).toBe(
       "Modelo: Gemini 3.8 Flash",
     );
+
+    const originalClipboard = Object.getOwnPropertyDescriptor(
+      navigator,
+      "clipboard",
+    );
+    const originalClipboardItem = Object.getOwnPropertyDescriptor(
+      globalThis,
+      "ClipboardItem",
+    );
+    class MockClipboardItem {
+      readonly data: Record<string, Blob>;
+
+      constructor(data: Record<string, Blob>) {
+        this.data = data;
+      }
+    }
+    const write = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(globalThis, "ClipboardItem", {
+      configurable: true,
+      value: MockClipboardItem,
+    });
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { write },
+    });
+    try {
+      await wrapper.get(".topic-ai-copy").trigger("click");
+      const clipboardItem = write.mock.calls[0]?.[0]?.[0] as
+        MockClipboardItem | undefined;
+      expect(clipboardItem).toBeDefined();
+      expect(await clipboardItem?.data["text/html"]?.text()).toContain(
+        "<strong>A normalização</strong>",
+      );
+      const plainText = await clipboardItem?.data["text/plain"]?.text();
+      expect(plainText).toContain("Resumo");
+      expect(plainText).not.toContain("**");
+      expect(plainText).not.toContain("#");
+      expect(wrapper.get(".topic-ai-copy").attributes("aria-label")).toBe(
+        "Resposta copiada",
+      );
+      expect(wrapper.text()).toContain(
+        "Resposta copiada com formatação para Word e Google Docs.",
+      );
+    } finally {
+      if (originalClipboard) {
+        Object.defineProperty(navigator, "clipboard", originalClipboard);
+      } else {
+        Reflect.deleteProperty(navigator, "clipboard");
+      }
+      if (originalClipboardItem) {
+        Object.defineProperty(
+          globalThis,
+          "ClipboardItem",
+          originalClipboardItem,
+        );
+      } else {
+        Reflect.deleteProperty(globalThis, "ClipboardItem");
+      }
+    }
   });
 
   it("sends on Enter but preserves Shift+Enter and IME composition", async () => {
@@ -226,7 +301,79 @@ describe("TopicAiPanel", () => {
     expect(wrapper.find(".flashcard-card").exists()).toBe(false);
   });
 
-  it("saves generated flashcards as an attached, versioned session", async () => {
+  it("routes chat flashcard requests into a saved, topic-linked review deck", async () => {
+    vi.mocked(indexTopicMaterials).mockResolvedValue({
+      indexedChunks: 2,
+      skippedMaterials: 0,
+      failedMaterials: [],
+    });
+    vi.mocked(generateTopicFlashcards).mockResolvedValue({
+      cards: [
+        { question: "O que é 1FN?", answer: "Atomicidade dos valores." },
+        { question: "O que é 2FN?", answer: "Dependência funcional total." },
+      ],
+      sources: [],
+      usage: { promptTokens: 25, outputTokens: 7, totalTokens: 32 },
+    });
+    vi.mocked(updateTopicReviewSchedule).mockResolvedValue({
+      id: "topic-1",
+      subjectId: "subject-1",
+      name: "Normalização",
+      description: "",
+      notes: "",
+      position: 0,
+      status: "review_pending",
+      estimatedMinutes: null,
+      reviewDueAt: new Date().toISOString(),
+    });
+
+    const wrapper = mount(TopicAiPanel, {
+      props: {
+        subjectId: "subject-1",
+        topicId: "topic-1",
+        topicName: "Normalização",
+      },
+    });
+    await wrapper.get(".topic-ai-launcher").trigger("click");
+    await wrapper.get("#topic-ai-prompt").setValue("Crie flashcards sobre 1FN");
+    await wrapper.get(".topic-ai-form").trigger("submit");
+    await flushPromises();
+
+    expect(askTopic).not.toHaveBeenCalled();
+    expect(indexTopicMaterials).toHaveBeenCalledWith("topic-1");
+    expect(createMaterial).not.toHaveBeenCalled();
+    expect(updateTopicReviewSchedule).not.toHaveBeenCalled();
+    await wrapper.get(".topic-ai-cards .secondary-button").trigger("click");
+    await flushPromises();
+
+    expect(generateTopicFlashcards).toHaveBeenCalledWith(
+      "topic-1",
+      "Crie flashcards sobre 1FN",
+      expect.any(Function),
+    );
+    expect(createMaterial).toHaveBeenCalledWith(
+      "subject-1",
+      expect.objectContaining({
+        topicId: "topic-1",
+        title: "Revisão espaçada: Normalização",
+        type: "document",
+      }),
+    );
+    const savedInput = vi.mocked(createMaterial).mock.calls[0]?.[1];
+    const savedCards = parseReviewDeck(savedInput?.text ?? "");
+    expect(savedCards).toHaveLength(2);
+    expect(savedCards?.every((card) => card.dueAt.length > 0)).toBe(true);
+    expect(updateTopicReviewSchedule).toHaveBeenCalledWith(
+      "topic-1",
+      expect.any(String),
+    );
+    expect(wrapper.text()).toContain(
+      "Baralho salvo no conteúdo, associado ao tópico e incluído na revisão.",
+    );
+    expect(wrapper.emitted("materialsUpdated")).toHaveLength(1);
+  });
+
+  it("saves manually generated flashcards as a review deck", async () => {
     vi.mocked(generateTopicFlashcards).mockResolvedValue({
       cards: [
         { question: "O que é 1FN?", answer: "Atomicidade dos valores." },
@@ -255,27 +402,24 @@ describe("TopicAiPanel", () => {
       "subject-1",
       expect.objectContaining({
         topicId: "topic-1",
-        title: "Flashcards: Primeira forma normal",
+        title: "Revisão espaçada: Normalização",
         type: "document",
       }),
     );
     const savedInput = vi.mocked(createMaterial).mock.calls[0]?.[1];
     expect(savedInput).toBeDefined();
-    expect(parseFlashcardSession(savedInput?.text ?? "")).toEqual([
-      {
-        id: "card-1",
-        question: "O que é 1FN?",
-        answer: "Atomicidade dos valores.",
-      },
-      {
-        id: "card-2",
-        question: "O que é 2FN?",
-        answer: "Dependência funcional total.",
-      },
+    const savedCards = parseReviewDeck(savedInput?.text ?? "");
+    expect(
+      savedCards?.map(({ question, answer }) => ({ question, answer })),
+    ).toEqual([
+      { question: "O que é 1FN?", answer: "Atomicidade dos valores." },
+      { question: "O que é 2FN?", answer: "Dependência funcional total." },
     ]);
-    expect(wrapper.text()).toContain(
-      "Sessão salva nos materiais anexados do tópico.",
+    expect(updateTopicReviewSchedule).toHaveBeenCalledWith(
+      "topic-1",
+      expect.any(String),
     );
+    expect(wrapper.text()).toContain("incluído na revisão.");
     expect(wrapper.emitted("materialsUpdated")).toHaveLength(1);
     expect(wrapper.find(".topic-ai-cards .secondary-button").exists()).toBe(
       false,

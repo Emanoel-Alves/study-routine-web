@@ -12,6 +12,8 @@
     "format:check": "prettier --check ."
   },
   "dependencies": {
+    "dompurify": "^3.5.1",
+    "marked": "^18.4.0",
     "mermaid": "^12.4.1",
     "reka-ui": "^2.11.0",
     "vue": "^3.5.44",

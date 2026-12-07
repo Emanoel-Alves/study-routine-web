@@ -25,6 +25,7 @@ export interface TopicChatResponse {
 
 export interface TopicFlashcardsResponse {
   cards: { question: string; answer: string }[];
+  duplicatesSkipped?: number;
   model?: string;
   sources: AiSource[];
   usage: TokenUsage;
@@ -231,6 +232,11 @@ function isFlashcardsResponse(
   return (
     isRecord(value) &&
     Array.isArray(value.cards) &&
+    value.cards.length <= 8 &&
+    (value.duplicatesSkipped === undefined ||
+      (typeof value.duplicatesSkipped === "number" &&
+        Number.isInteger(value.duplicatesSkipped) &&
+        value.duplicatesSkipped >= 0)) &&
     value.cards.every(
       (card) =>
         isRecord(card) &&

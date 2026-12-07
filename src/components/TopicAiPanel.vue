@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import { computed, nextTick, ref } from "vue";
+import { markdownToPlainText, renderMarkdown } from "../markdown";
 import {
   createMaterial,
-  serializeFlashcardSession,
-  type Flashcard,
+  serializeReviewDeck,
+  updateTopicReviewSchedule,
 } from "../content";
+import { createReviewFlashcards } from "../review-scheduler";
 import FlashcardCard from "./FlashcardCard.vue";
 import MermaidPreview from "./MermaidPreview.vue";
 import {
@@ -48,8 +50,12 @@ const estimatedTokenUsage = ref<{
 const tokenUsage = ref<TokenUsage | null>(null);
 const submittedPrompt = ref("");
 const answer = ref("");
+const copyStatus = ref<"idle" | "copied" | "error">("idle");
+const copyFeedback = ref("");
 const responseModel = ref("");
 const cards = ref<{ question: string; answer: string }[]>([]);
+const flashcardDuplicateCount = ref(0);
+const hasFlashcardResult = ref(false);
 const generatedQuestionCount = ref(0);
 const generatedDuplicateCount = ref(0);
 const hasGeneratedQuestionResult = ref(false);
@@ -76,6 +82,61 @@ function handlePromptKeydown(event: KeyboardEvent): void {
   if (event.key !== "Enter" || event.shiftKey || event.isComposing) return;
   event.preventDefault();
   void submitPrompt();
+}
+
+async function copyAnswer(): Promise<void> {
+  if (!answer.value) return;
+  copyStatus.value = "idle";
+  copyFeedback.value = "";
+  try {
+    const clipboard = navigator.clipboard;
+    if (!clipboard) {
+      throw new Error(
+        "Seu navegador não permite copiar para a área de transferência.",
+      );
+    }
+    const html = renderMarkdown(answer.value);
+    const plainText = markdownToPlainText(answer.value);
+    if (typeof ClipboardItem !== "undefined" && clipboard.write) {
+      await clipboard.write([
+        new ClipboardItem({
+          "text/html": new Blob([html], { type: "text/html" }),
+          "text/plain": new Blob([plainText], { type: "text/plain" }),
+        }),
+      ]);
+      copyFeedback.value =
+        "Resposta copiada com formatação para Word e Google Docs.";
+    } else if (clipboard.writeText) {
+      await clipboard.writeText(plainText);
+      copyFeedback.value = "Resposta copiada como texto simples.";
+    } else {
+      throw new Error(
+        "Seu navegador não permite copiar para a área de transferência.",
+      );
+    }
+    copyStatus.value = "copied";
+  } catch (error) {
+    copyStatus.value = "error";
+    errorMessage.value =
+      error instanceof Error
+        ? error.message
+        : "Não foi possível copiar a resposta.";
+  }
+}
+
+function isFlashcardGenerationRequest(value: string): boolean {
+  const mentionsFlashcards = /\bflash[\s-]?cards?\b|\bcart(?:õ|o)es?\b/i.test(
+    value,
+  );
+  if (!mentionsFlashcards) return false;
+
+  const asksToCreate =
+    /\b(?:crie|criar|cria|gere|gerar|gera|faça|fazer|faz|monte|montar|monta|elabore|elaborar|elabora|prepare|preparar|prepara|produza|produzir|produz)\b/i.test(
+      value,
+    );
+  const startsWithCards =
+    /^\s*(?:\d+\s+)?(?:flash[\s-]?cards?|cart(?:õ|o)es?)\b/i.test(value);
+  return asksToCreate || startsWithCards;
 }
 
 async function scrollToLatestMessage(): Promise<void> {
@@ -184,7 +245,11 @@ async function submitPrompt(): Promise<void> {
   responseModel.value = "";
   submittedPrompt.value = value;
   answer.value = "";
+  copyStatus.value = "idle";
+  copyFeedback.value = "";
   cards.value = [];
+  flashcardDuplicateCount.value = 0;
+  hasFlashcardResult.value = false;
   generatedQuestionCount.value = 0;
   generatedDuplicateCount.value = 0;
   hasGeneratedQuestionResult.value = false;
@@ -197,10 +262,33 @@ async function submitPrompt(): Promise<void> {
   sources.value = [];
   try {
     if (mode.value === "chat") {
-      const result = await askTopic(props.topicId, value);
-      answer.value = result.answer;
-      responseModel.value = result.model ?? "";
-      sources.value = result.sources;
+      if (isFlashcardGenerationRequest(value)) {
+        indexingMessage.value = "Indexando os materiais anexados do tópico.";
+        const indexResult = await indexTopicMaterials(props.topicId);
+        indexingMessage.value = formatIndexResult(indexResult);
+        const result = await generateTopicFlashcards(
+          props.topicId,
+          value,
+          (progress) => {
+            estimatedTokenUsage.value = {
+              promptTokens: progress.estimatedPromptTokens,
+              outputTokens: progress.estimatedOutputTokens,
+              totalTokens: progress.estimatedTotalTokens,
+            };
+          },
+        );
+        cards.value = result.cards;
+        flashcardDuplicateCount.value = result.duplicatesSkipped ?? 0;
+        hasFlashcardResult.value = true;
+        responseModel.value = result.model ?? "";
+        sources.value = result.sources;
+        tokenUsage.value = result.usage;
+      } else {
+        const result = await askTopic(props.topicId, value);
+        answer.value = result.answer;
+        responseModel.value = result.model ?? "";
+        sources.value = result.sources;
+      }
     } else if (mode.value === "flashcards") {
       const result = await generateTopicFlashcards(
         props.topicId,
@@ -214,6 +302,8 @@ async function submitPrompt(): Promise<void> {
         },
       );
       cards.value = result.cards;
+      flashcardDuplicateCount.value = result.duplicatesSkipped ?? 0;
+      hasFlashcardResult.value = true;
       responseModel.value = result.model ?? "";
       sources.value = result.sources;
       tokenUsage.value = result.usage;
@@ -270,8 +360,12 @@ function selectMode(selectedMode: Mode): void {
   mode.value = selectedMode;
   submittedPrompt.value = "";
   answer.value = "";
+  copyStatus.value = "idle";
+  copyFeedback.value = "";
   responseModel.value = "";
   cards.value = [];
+  flashcardDuplicateCount.value = 0;
+  hasFlashcardResult.value = false;
   generatedQuestionCount.value = 0;
   generatedDuplicateCount.value = 0;
   hasGeneratedQuestionResult.value = false;
@@ -293,32 +387,38 @@ async function saveGeneratedFlashcards(): Promise<void> {
   errorMessage.value = "";
   flashcardSaveMessage.value = "";
   try {
-    const savedCards: Flashcard[] = cards.value.map((card, index) => ({
-      id: `card-${index + 1}`,
-      question: card.question,
-      answer: card.answer,
-    }));
+    const reviewCards = createReviewFlashcards(cards.value);
     await createMaterial(props.subjectId, {
       topicId: props.topicId,
-      title: `Flashcards: ${submittedPrompt.value || props.topicName}`.slice(
-        0,
-        200,
-      ),
+      title: `Revisão espaçada: ${props.topicName}`.slice(0, 200),
       type: "document",
       url: "",
-      text: serializeFlashcardSession(savedCards),
+      text: serializeReviewDeck(reviewCards),
       professor: "",
       thumbnailUrl: "",
     });
     flashcardsSaved.value = true;
-    flashcardSaveMessage.value =
-      "Sessão salva nos materiais anexados do tópico.";
     emit("materialsUpdated");
+    try {
+      await updateTopicReviewSchedule(
+        props.topicId,
+        reviewCards[0]?.dueAt ?? new Date().toISOString(),
+      );
+      flashcardSaveMessage.value =
+        "Baralho salvo no conteúdo, associado ao tópico e incluído na revisão.";
+    } catch (error) {
+      flashcardSaveMessage.value =
+        "Baralho salvo no conteúdo e na revisão, mas o status do tópico não foi atualizado.";
+      errorMessage.value =
+        error instanceof Error
+          ? error.message
+          : "Não foi possível atualizar o status de revisão do tópico.";
+    }
   } catch (error) {
     errorMessage.value =
       error instanceof Error
         ? error.message
-        : "Não foi possível salvar a sessão de flashcards.";
+        : "Não foi possível salvar o baralho de revisão.";
   } finally {
     savingFlashcards.value = false;
     await scrollToLatestMessage();
@@ -488,14 +588,46 @@ async function saveGeneratedMindmap(): Promise<void> {
         </p>
 
         <article v-if="answer" class="topic-ai-answer">
-          <p>{{ answer }}</p>
-          <small v-if="responseModel" class="topic-ai-model">
-            Modelo: {{ formatModelName(responseModel) }}
-          </small>
+          <div class="topic-ai-answer-toolbar">
+            <small v-if="responseModel" class="topic-ai-model">
+              Modelo: {{ formatModelName(responseModel) }}
+            </small>
+            <button
+              class="topic-ai-copy"
+              type="button"
+              :aria-label="
+                copyStatus === 'copied' ? 'Resposta copiada' : 'Copiar resposta'
+              "
+              :title="
+                copyStatus === 'copied' ? 'Resposta copiada' : 'Copiar resposta'
+              "
+              @click="copyAnswer"
+            >
+              <span class="material-symbols-rounded" aria-hidden="true">
+                {{ copyStatus === "copied" ? "check" : "content_copy" }}
+              </span>
+            </button>
+          </div>
+          <!-- eslint-disable vue/no-v-html -- renderMarkdown sanitizes the HTML -->
+          <div
+            class="topic-ai-answer-markdown"
+            v-html="renderMarkdown(answer)"
+          />
+          <!-- eslint-enable vue/no-v-html -->
+          <p v-if="copyFeedback" class="topic-ai-copy-feedback" role="status">
+            {{ copyFeedback }}
+          </p>
         </article>
 
-        <div v-if="cards.length" class="topic-ai-cards">
+        <div v-if="hasFlashcardResult" class="topic-ai-cards">
           <h4>Flashcards</h4>
+          <p v-if="!cards.length" class="topic-ai-status" role="status">
+            Todos os flashcards gerados já existiam neste tópico; nenhum
+            repetido foi adicionado.
+          </p>
+          <p v-else-if="flashcardDuplicateCount" class="topic-ai-status">
+            {{ flashcardDuplicateCount }} flashcard(s) repetido(s) ignorado(s).
+          </p>
           <FlashcardCard
             v-for="(card, index) in cards"
             :key="`${index}-${card.question}`"
@@ -506,7 +638,7 @@ async function saveGeneratedMindmap(): Promise<void> {
             {{ flashcardSaveMessage }}
           </p>
           <button
-            v-if="!flashcardsSaved"
+            v-if="cards.length && !flashcardsSaved"
             class="secondary-button"
             type="button"
             :disabled="disabled || loading || savingFlashcards"
@@ -514,8 +646,8 @@ async function saveGeneratedMindmap(): Promise<void> {
           >
             {{
               savingFlashcards
-                ? "Salvando sessão..."
-                : "Salvar sessão nos anexados"
+                ? "Salvando baralho..."
+                : "Salvar na revisão e anexar ao tópico"
             }}
           </button>
           <small v-if="responseModel" class="topic-ai-model">
@@ -1130,10 +1262,130 @@ async function saveGeneratedMindmap(): Promise<void> {
   font-size: 13px;
 }
 
-.topic-ai-answer p {
-  margin: 0;
-  white-space: pre-wrap;
+.topic-ai-answer-toolbar {
+  display: flex;
+  min-height: 24px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.topic-ai-copy {
+  display: inline-grid;
+  width: 28px;
+  height: 28px;
+  flex: 0 0 auto;
+  place-items: center;
+  border: 1px solid var(--color-border);
+  border-radius: 7px;
+  background: #fff;
+  color: var(--color-primary-dark);
+  cursor: pointer;
+}
+
+.topic-ai-copy:hover {
+  border-color: var(--color-primary);
+  background: var(--color-primary-soft);
+}
+
+.topic-ai-copy:focus-visible {
+  outline: 3px solid rgb(18 107 104 / 20%);
+  outline-offset: 2px;
+}
+
+.topic-ai-copy .material-symbols-rounded {
+  font-size: 16px;
+}
+
+.topic-ai-answer-markdown {
+  overflow-wrap: anywhere;
   line-height: 1.65;
+}
+
+.topic-ai-answer-markdown :deep(:first-child) {
+  margin-top: 0;
+}
+
+.topic-ai-answer-markdown :deep(:last-child) {
+  margin-bottom: 0;
+}
+
+.topic-ai-answer-markdown :deep(p) {
+  margin: 0 0 9px;
+  line-height: 1.65;
+}
+
+.topic-ai-answer-markdown :deep(h1),
+.topic-ai-answer-markdown :deep(h2),
+.topic-ai-answer-markdown :deep(h3),
+.topic-ai-answer-markdown :deep(h4),
+.topic-ai-answer-markdown :deep(h5),
+.topic-ai-answer-markdown :deep(h6) {
+  margin: 12px 0 6px;
+  color: var(--color-ink);
+  line-height: 1.35;
+}
+
+.topic-ai-answer-markdown :deep(h1),
+.topic-ai-answer-markdown :deep(h2) {
+  font-size: 16px;
+}
+
+.topic-ai-answer-markdown :deep(h3),
+.topic-ai-answer-markdown :deep(h4),
+.topic-ai-answer-markdown :deep(h5),
+.topic-ai-answer-markdown :deep(h6) {
+  font-size: 14px;
+}
+
+.topic-ai-answer-markdown :deep(ul),
+.topic-ai-answer-markdown :deep(ol) {
+  margin: 5px 0 10px;
+  padding-left: 22px;
+}
+
+.topic-ai-answer-markdown :deep(li + li) {
+  margin-top: 4px;
+}
+
+.topic-ai-answer-markdown :deep(blockquote) {
+  margin: 8px 0;
+  padding-left: 10px;
+  border-left: 3px solid var(--color-border);
+  color: var(--color-muted);
+}
+
+.topic-ai-answer-markdown :deep(pre) {
+  overflow-x: auto;
+  margin: 8px 0;
+  padding: 9px;
+  border-radius: 7px;
+  background: #e9eeee;
+}
+
+.topic-ai-answer-markdown :deep(code) {
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: #e9eeee;
+  font-family: Consolas, "Courier New", monospace;
+  font-size: 0.92em;
+}
+
+.topic-ai-answer-markdown :deep(pre code) {
+  padding: 0;
+  background: transparent;
+}
+
+.topic-ai-answer-markdown :deep(a) {
+  color: var(--color-primary-dark);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.topic-ai-copy-feedback {
+  margin: 0;
+  color: var(--color-primary-dark);
+  font-size: 11px;
 }
 
 .topic-ai-model {

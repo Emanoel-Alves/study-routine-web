@@ -6,7 +6,13 @@ defineProps<{
   answer: string;
 }>();
 
+const emit = defineEmits<{ flipped: [value: boolean] }>();
 const flipped = ref(false);
+
+function toggleCard(): void {
+  flipped.value = !flipped.value;
+  emit("flipped", flipped.value);
+}
 </script>
 
 <template>
@@ -16,7 +22,7 @@ const flipped = ref(false);
     type="button"
     :aria-expanded="flipped"
     :aria-label="flipped ? 'Voltar à pergunta' : 'Ver resposta'"
-    @click="flipped = !flipped"
+    @click="toggleCard"
   >
     <span class="flashcard-card-inner">
       <span
