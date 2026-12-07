@@ -6,11 +6,13 @@ import { getContent, type Topic } from "../content";
 import { registerSession } from "../planning";
 import {
   activeStudyTimer,
+  discardStudyTimerForDifferentUser,
   focusTimerOpen,
   getTimedStudySession,
   pauseStudyTimer,
   resetStudyTimer,
   resumeStudyTimer,
+  studyTimerPersistenceError,
 } from "../study-timer";
 
 const topic = ref<Topic | null>(null);
@@ -102,7 +104,11 @@ function handleKeydown(event: KeyboardEvent): void {
 
 watch(
   [() => activeStudyTimer.topicId, () => currentUser.value?.id],
-  ([topicId]) => {
+  ([topicId, userId]) => {
+    if (topicId && userId) {
+      discardStudyTimerForDifferentUser(userId);
+      if (activeStudyTimer.topicId !== topicId) return;
+    }
     if (topicId) successMessage.value = "";
     void loadTopic();
   },
@@ -181,6 +187,13 @@ onBeforeUnmount(() => window.removeEventListener("keydown", handleKeydown));
     <p v-if="errorMessage" class="active-study-timer-message" role="alert">
       {{ errorMessage }}
     </p>
+    <p
+      v-if="studyTimerPersistenceError"
+      class="active-study-timer-message"
+      role="alert"
+    >
+      {{ studyTimerPersistenceError }}
+    </p>
   </aside>
   <p
     v-else-if="successMessage && currentUser"
@@ -234,6 +247,13 @@ onBeforeUnmount(() => window.removeEventListener("keydown", handleKeydown));
         </output>
         <p v-if="errorMessage" class="active-study-timer-message" role="alert">
           {{ errorMessage }}
+        </p>
+        <p
+          v-if="studyTimerPersistenceError"
+          class="active-study-timer-message"
+          role="alert"
+        >
+          {{ studyTimerPersistenceError }}
         </p>
         <div class="timer-focus-controls">
           <button

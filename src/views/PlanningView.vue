@@ -758,12 +758,17 @@ async function recordStudySession(topic: Topic, kind: "study" | "review") {
 
 async function beginTimedSession(topicId: string) {
   if (timedTopicId.value !== null || saving.value) return;
+  const userId = currentUser.value?.id;
+  if (!userId) {
+    errorMessage.value = "Entre novamente para iniciar o cronômetro.";
+    return;
+  }
   errorMessage.value = "";
   successMessage.value = "";
   saving.value = true;
   try {
     await updateTopic(topicId, { status: "in_progress" });
-    startStudyTimer(topicId);
+    startStudyTimer(topicId, userId);
     if (!(await loadPlanning())) return;
     successMessage.value = "Cronômetro iniciado; tópico em andamento.";
   } catch (error) {

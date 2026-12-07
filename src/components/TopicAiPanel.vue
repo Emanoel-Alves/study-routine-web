@@ -51,6 +51,8 @@ const answer = ref("");
 const responseModel = ref("");
 const cards = ref<{ question: string; answer: string }[]>([]);
 const generatedQuestionCount = ref(0);
+const generatedDuplicateCount = ref(0);
+const hasGeneratedQuestionResult = ref(false);
 const savingFlashcards = ref(false);
 const flashcardsSaved = ref(false);
 const flashcardSaveMessage = ref("");
@@ -184,6 +186,8 @@ async function submitPrompt(): Promise<void> {
   answer.value = "";
   cards.value = [];
   generatedQuestionCount.value = 0;
+  generatedDuplicateCount.value = 0;
+  hasGeneratedQuestionResult.value = false;
   mermaidCode.value = "";
   mermaidTitle.value = "";
   mermaidSaved.value = false;
@@ -226,6 +230,8 @@ async function submitPrompt(): Promise<void> {
         },
       );
       generatedQuestionCount.value = result.questions.length;
+      generatedDuplicateCount.value = result.duplicatesSkipped ?? 0;
+      hasGeneratedQuestionResult.value = true;
       responseModel.value = result.model ?? "";
       sources.value = result.sources;
       tokenUsage.value = result.usage;
@@ -267,6 +273,8 @@ function selectMode(selectedMode: Mode): void {
   responseModel.value = "";
   cards.value = [];
   generatedQuestionCount.value = 0;
+  generatedDuplicateCount.value = 0;
+  hasGeneratedQuestionResult.value = false;
   mermaidCode.value = "";
   mermaidTitle.value = "";
   mermaidSaved.value = false;
@@ -539,13 +547,33 @@ async function saveGeneratedMindmap(): Promise<void> {
           </small>
         </div>
 
-        <div v-if="generatedQuestionCount" class="topic-ai-questions">
+        <div v-if="hasGeneratedQuestionResult" class="topic-ai-questions">
           <h4>Questões geradas</h4>
-          <p>
-            {{ generatedQuestionCount }} questões adicionadas ao banco para este
-            tópico.
+          <p v-if="generatedQuestionCount">
+            {{ generatedQuestionCount }}
+            {{
+              generatedQuestionCount === 1
+                ? "questão nova adicionada"
+                : "questões novas adicionadas"
+            }}
+            ao banco para este tópico<span v-if="generatedDuplicateCount">
+              e {{ generatedDuplicateCount }}
+              {{
+                generatedDuplicateCount === 1
+                  ? "repetida ignorada"
+                  : "repetidas ignoradas"
+              }}</span
+            >.
           </p>
-          <a class="secondary-button" :href="questionsHref">
+          <p v-else>
+            As questões geradas já existiam neste tópico; nenhuma duplicada foi
+            adicionada.
+          </p>
+          <a
+            v-if="generatedQuestionCount"
+            class="secondary-button"
+            :href="questionsHref"
+          >
             Abrir no banco de questões
           </a>
           <small v-if="responseModel" class="topic-ai-model">

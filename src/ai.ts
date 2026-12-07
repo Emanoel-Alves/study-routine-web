@@ -39,6 +39,7 @@ export interface TopicMindmapResponse {
 
 export interface TopicQuestionsResponse {
   questions: StudyQuestion[];
+  duplicatesSkipped?: number;
   model?: string;
   sources: AiSource[];
   usage: TokenUsage;
@@ -256,7 +257,11 @@ function isQuestionsResponse(value: unknown): value is TopicQuestionsResponse {
   return (
     isRecord(value) &&
     Array.isArray(value.questions) &&
-    value.questions.length >= 3 &&
+    value.questions.length <= 8 &&
+    (value.duplicatesSkipped === undefined ||
+      (typeof value.duplicatesSkipped === "number" &&
+        Number.isInteger(value.duplicatesSkipped) &&
+        value.duplicatesSkipped >= 0)) &&
     value.questions.every(
       (question) =>
         isRecord(question) &&

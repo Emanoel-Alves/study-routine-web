@@ -310,6 +310,7 @@ describe("TopicAiPanel", () => {
           updatedAt: now,
         }),
       ),
+      duplicatesSkipped: 0,
       sources: [],
       usage: { promptTokens: 25, outputTokens: 7, totalTokens: 32 },
       model: "gemini-3.8-flash",
@@ -337,11 +338,41 @@ describe("TopicAiPanel", () => {
       "Formas normais",
       expect.any(Function),
     );
-    expect(wrapper.text()).toContain("3 questões adicionadas ao banco");
+    expect(wrapper.text()).toContain("3 questões novas adicionadas ao banco");
     expect(wrapper.get(".topic-ai-questions a").attributes("href")).toBe(
       "/#/questions?topicId=topic-1",
     );
     expect(wrapper.text()).toContain("Modelo: Gemini 3.8 Flash");
+  });
+
+  it("explains when generated questions already exist and adds no duplicates", async () => {
+    vi.mocked(generateTopicQuestions).mockResolvedValue({
+      questions: [],
+      duplicatesSkipped: 3,
+      sources: [],
+      usage: { promptTokens: 25, outputTokens: 7, totalTokens: 32 },
+    });
+    const wrapper = mount(TopicAiPanel, {
+      props: {
+        subjectId: "subject-1",
+        topicId: "topic-1",
+        topicName: "Normalização",
+      },
+    });
+
+    await wrapper.get(".topic-ai-launcher").trigger("click");
+    const questionsTab = wrapper
+      .findAll(".topic-ai-tab")
+      .find((tab) => tab.text() === "Questões");
+    await questionsTab?.trigger("click");
+    await wrapper.get("#topic-ai-prompt").setValue("Formas normais");
+    await wrapper.get(".topic-ai-form").trigger("submit");
+    await flushPromises();
+
+    expect(wrapper.text()).toContain(
+      "As questões geradas já existiam neste tópico",
+    );
+    expect(wrapper.find(".topic-ai-questions a").exists()).toBe(false);
   });
 
   it("shows token usage and only saves a generated mindmap after confirmation", async () => {
