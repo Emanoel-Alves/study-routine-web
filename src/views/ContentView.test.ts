@@ -1,8 +1,18 @@
 import { flushPromises, mount } from "@vue/test-utils";
 import { createMemoryHistory, createRouter, RouterView } from "vue-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import MermaidPreview from "../components/MermaidPreview.vue";
+import TopicAiPanel from "../components/TopicAiPanel.vue";
 import { currentUser, logout } from "../auth";
+import { serializeFlashcardSession } from "../content";
 import ContentView from "./ContentView.vue";
+
+vi.mock("mermaid", () => ({
+  default: {
+    initialize: vi.fn(),
+    run: vi.fn().mockResolvedValue(undefined),
+  },
+}));
 
 HTMLElement.prototype.hasPointerCapture ??= () => false;
 HTMLElement.prototype.releasePointerCapture ??= () => {};
@@ -100,6 +110,176 @@ describe("ContentView", () => {
 
     expect(wrapper.get('[role="alert"]').text()).toBe("Serviço indisponível.");
     expect(wrapper.find(".content-empty").exists()).toBe(false);
+  });
+
+  it("reopens a saved mindmap from the topic documents list", async () => {
+    currentUser.value = { id: "user-map", email: "student@example.com" };
+    const subject = {
+      id: "subject-1",
+      name: "Governança de TI",
+      description: "",
+      notes: "",
+      position: 0,
+      archived: false,
+    };
+    const topic = {
+      id: "topic-1",
+      subjectId: subject.id,
+      name: "COBIT",
+      description: "",
+      notes: "",
+      position: 0,
+      status: "not_started",
+      estimatedMinutes: null,
+      reviewDueAt: null,
+    };
+    const cobitTopic = {
+      ...topic,
+      id: "topic-2",
+      name: "COBIT 2019, SISP e governança de TIC",
+      position: 1,
+    };
+    const mermaidCode = "mindmap\n  root((COBIT))\n    Governança";
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        response({
+          subjects: [subject],
+          topics: [topic, cobitTopic],
+          materials: [
+            {
+              id: "document-1",
+              subjectId: subject.id,
+              topicId: topic.id,
+              title: "Mapa mental: Origem do COBIT",
+              type: "document",
+              url: "",
+              text: mermaidCode,
+              origin: "user",
+            },
+            {
+              id: "article-1",
+              subjectId: subject.id,
+              topicId: topic.id,
+              title: "Guia oficial sobre governança",
+              type: "article",
+              url: "https://www.gov.br/guia",
+              text: "Material oficial de governança.",
+              origin: "web",
+            },
+            {
+              id: "flashcards-1",
+              subjectId: subject.id,
+              topicId: topic.id,
+              title: "Flashcards: Governança de TI",
+              type: "document",
+              url: "",
+              text: serializeFlashcardSession([
+                {
+                  id: "card-1",
+                  question: "O que é governança de TI?",
+                  answer: "Direção e controle dos recursos de TI.",
+                },
+                {
+                  id: "card-2",
+                  question: "Qual seu objetivo?",
+                  answer: "Alinhar TI aos objetivos organizacionais.",
+                },
+              ]),
+              origin: "user",
+            },
+          ],
+        }),
+      ),
+    );
+
+    const wrapper = await mountContentView();
+
+    const topicMaterials = wrapper.get(".topic-materials");
+    expect(topicMaterials.element.tagName).toBe("DETAILS");
+    expect((topicMaterials.element as HTMLDetailsElement).open).toBe(false);
+    expect(topicMaterials.get("summary").text()).toContain(
+      "Links e materiais relacionados",
+    );
+    expect(topicMaterials.get("summary").text()).toContain("3");
+    await topicMaterials.get("summary").trigger("click");
+    expect((topicMaterials.element as HTMLDetailsElement).open).toBe(true);
+
+    expect(wrapper.get(".topic-saved-mindmap summary").text()).toBe(
+      "Visualizar mapa mental",
+    );
+    expect(wrapper.findComponent(MermaidPreview).props("code")).toBe(
+      mermaidCode,
+    );
+    expect(wrapper.get(".topic-linked-material-kind").text()).toBe(
+      "Mapa mental",
+    );
+    expect(
+      wrapper
+        .findAll(".topic-linked-material-labels .material-origin")
+        .map((badge) => badge.text()),
+    ).toEqual(["Anexado", "Busca IA", "Anexado"]);
+    expect(
+      wrapper.get(".topic-ai-widget").element.closest(".panel"),
+    ).toBeNull();
+    expect(wrapper.get(".topic-material-list .material-kind").text()).toBe(
+      "Mapa mental",
+    );
+    expect(
+      wrapper.findAll(".topic-linked-material-copy")[0]?.find("small").exists(),
+    ).toBe(false);
+    expect(
+      wrapper
+        .findAll(".topic-material-labels .material-origin")
+        .map((badge) => badge.text()),
+    ).toEqual(["Anexado", "Busca IA", "Anexado"]);
+    expect(
+      wrapper
+        .findAll(".material-card-labels .material-origin")
+        .map((badge) => badge.text()),
+    ).toEqual(["Anexado", "Busca IA", "Anexado"]);
+
+    const savedSession = wrapper.get(
+      ".topic-material-list .topic-saved-flashcards",
+    );
+    await savedSession.get("summary").trigger("click");
+    expect(savedSession.get(".flashcard-session-count").text()).toBe(
+      "Cartão 1 de 2",
+    );
+    const sessionCard = savedSession.get(".flashcard-card");
+    await sessionCard.trigger("click");
+    expect(sessionCard.classes()).toContain("flashcard-card--flipped");
+    await savedSession
+      .get(".flashcard-session-controls button:last-child")
+      .trigger("click");
+    expect(savedSession.get(".flashcard-session-count").text()).toBe(
+      "Cartão 2 de 2",
+    );
+    expect(savedSession.get(".flashcard-card").classes()).not.toContain(
+      "flashcard-card--flipped",
+    );
+
+    const topicPanel = wrapper.get(".topic-notes-panel").element;
+    wrapper.findComponent(TopicAiPanel).vm.$emit("materialsUpdated");
+    await flushPromises();
+
+    expect(wrapper.get(".topic-notes-panel").element).toBe(topicPanel);
+    expect(wrapper.find(".content-loading").exists()).toBe(false);
+
+    await wrapper.get(".topic-card:nth-child(2) .topic-name").trigger("click");
+
+    expect(wrapper.findComponent(TopicAiPanel).props("topicId")).toBe(
+      cobitTopic.id,
+    );
+    expect(wrapper.get(".topic-card:nth-child(2)").classes()).toContain(
+      "topic-card--selected",
+    );
+    expect(wrapper.get(".topic-ai-header-title h3").text()).toBe(
+      "Assistente de estudos",
+    );
+    expect(wrapper.get(".topic-ai-header-title p").text()).toBe(
+      cobitTopic.name,
+    );
   });
 
   it("uses accessible icon buttons for topic actions and describes reordering controls", async () => {
@@ -488,11 +668,19 @@ describe("ContentView", () => {
     );
 
     const wrapper = await mountContentView();
+    const materialsAccordion = wrapper.get(".materials-accordion");
+    expect((materialsAccordion.element as HTMLDetailsElement).open).toBe(false);
+    expect(wrapper.get(".materials-accordion-count").text()).toBe("0");
+    await materialsAccordion.get("summary").trigger("click");
+    expect((materialsAccordion.element as HTMLDetailsElement).open).toBe(true);
+    await materialsAccordion.get("summary").trigger("click");
+
     const addMaterialButton = wrapper.get(
       ".material-panel .panel-section-heading .primary-button",
     );
 
     await addMaterialButton.trigger("click");
+    expect((materialsAccordion.element as HTMLDetailsElement).open).toBe(true);
     let form = wrapper.get(".material-panel form.content-form");
     await form.get('input[maxlength="200"]').setValue("Aula de legalidade");
     await form.findAll(".app-select-trigger")[0].trigger("pointerdown");

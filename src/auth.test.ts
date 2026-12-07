@@ -1,5 +1,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { currentUser, login, logout, requestApi, restoreSession } from "./auth";
+import {
+  currentUser,
+  login,
+  logout,
+  requestApi,
+  requestApiStream,
+  restoreSession,
+} from "./auth";
 
 function response(data: unknown, status = 200): Response {
   return {
@@ -79,6 +86,99 @@ describe("authentication", () => {
       credentials: "include",
     });
     expect(currentUser.value).toBeNull();
+  });
+
+  it("refreshes an expired access token and retries the original request", async () => {
+    const fetchMock = vi.fn(
+      async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url.endsWith("/api/auth/login")) {
+          return response({
+            accessToken: "expired-access-token",
+            user: { id: "user-1", email: "student@example.com" },
+          });
+        }
+        if (url.endsWith("/api/auth/session")) {
+          return response({
+            accessToken: "refreshed-access-token",
+            user: { id: "user-1", email: "student@example.com" },
+          });
+        }
+        if (url.endsWith("/api/auth/logout")) return response(null, 204);
+        if (
+          new Headers(init?.headers).get("authorization") ===
+          "Bearer expired-access-token"
+        ) {
+          return response({ error: "Autenticação necessária." }, 401);
+        }
+        return response({ created: true });
+      },
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    await login("student@example.com", "password");
+
+    await expect(
+      requestApi("/api/materials", {
+        method: "POST",
+        body: JSON.stringify({ title: "Flashcards" }),
+      }),
+    ).resolves.toEqual({ created: true });
+
+    const materialRequests = fetchMock.mock.calls.filter(([input]) =>
+      String(input).endsWith("/api/materials"),
+    );
+    expect(materialRequests).toHaveLength(2);
+    expect(
+      new Headers(materialRequests[0]?.[1]?.headers).get("authorization"),
+    ).toBe("Bearer expired-access-token");
+    expect(
+      new Headers(materialRequests[1]?.[1]?.headers).get("authorization"),
+    ).toBe("Bearer refreshed-access-token");
+    expect(materialRequests[1]?.[1]?.body).toBe(
+      JSON.stringify({ title: "Flashcards" }),
+    );
+  });
+
+  it("authenticates and parses incremental API stream events", async () => {
+    const fetchMock = vi.fn(
+      async (input: RequestInfo | URL, init?: RequestInit) => {
+        void init;
+        if (String(input).endsWith("/api/auth/session")) {
+          return new Response(
+            JSON.stringify({
+              accessToken: "short-lived-access-token",
+              user: { id: "user-1", email: "student@example.com" },
+            }),
+          );
+        }
+        return new Response(
+          [
+            JSON.stringify({ type: "progress", estimatedOutputTokens: 6 }),
+            JSON.stringify({ type: "result" }),
+          ].join("\n"),
+        );
+      },
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    await restoreSession();
+    const events: unknown[] = [];
+
+    await requestApiStream(
+      "/api/topics/topic-1/ai/study-material/stream",
+      { method: "POST", body: JSON.stringify({ prompt: "decreto" }) },
+      (event) => events.push(event),
+    );
+
+    expect(events).toEqual([
+      { type: "progress", estimatedOutputTokens: 6 },
+      { type: "result" },
+    ]);
+    expect(
+      new Headers(fetchMock.mock.calls[1]?.[1]?.headers).get("authorization"),
+    ).toBe("Bearer short-lived-access-token");
+    expect(fetchMock.mock.calls[1]?.[1]).toMatchObject({
+      credentials: "include",
+    });
   });
 
   it("treats a rejected or expired session cookie as signed out", async () => {

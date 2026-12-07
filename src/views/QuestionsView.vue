@@ -11,16 +11,28 @@ import {
   deleteQuestion,
   getQuestions,
   importUfcGovernanceQuestions,
+  recordQuestionAttempt,
   updateQuestion,
   type QuestionStatus,
   type StudyQuestion,
   type StudyQuestionInput,
 } from "../questions";
 
-interface QuestionAttempt {
+interface QuestionAttemptState {
   selectedOption: number | null;
   eliminatedOptions: number[];
   checked: boolean;
+  saving: boolean;
+}
+
+interface TopicPerformance {
+  topicId: string;
+  subjectName: string;
+  topicName: string;
+  answered: number;
+  correct: number;
+  incorrect: number;
+  accuracy: number;
 }
 
 const router = useRouter();
@@ -40,7 +52,8 @@ const successMessage = ref("");
 const subjectFilter = ref("all");
 const topicFilter = ref("all");
 const statusFilter = ref<"active" | "all" | "annulled" | "outdated">("active");
-const attempts = reactive<Record<string, QuestionAttempt>>({});
+const generatedQuestionSourceName = "Gerada pela IA";
+const attempts = reactive<Record<string, QuestionAttemptState>>({});
 
 const draft = reactive({
   topicId: "",
@@ -111,6 +124,55 @@ const visibleQuestions = computed(() =>
     );
   }),
 );
+const performanceReport = computed(() => {
+  let answered = 0;
+  let correct = 0;
+  const topicStats = new Map<string, Omit<TopicPerformance, "accuracy">>();
+
+  for (const question of visibleQuestions.value) {
+    const latestAttempt = question.attempts?.at(-1);
+    if (!latestAttempt) continue;
+
+    answered += 1;
+    if (latestAttempt.isCorrect) correct += 1;
+
+    let topic = topicStats.get(question.topicId);
+    if (!topic) {
+      topic = {
+        topicId: question.topicId,
+        subjectName: getSubjectName(question.subjectId),
+        topicName: getTopic(question.topicId)?.name ?? "Tópico removido",
+        answered: 0,
+        correct: 0,
+        incorrect: 0,
+      };
+      topicStats.set(question.topicId, topic);
+    }
+    topic.answered += 1;
+    if (latestAttempt.isCorrect) topic.correct += 1;
+    else topic.incorrect += 1;
+  }
+
+  const topics = [...topicStats.values()]
+    .map((topic) => ({
+      ...topic,
+      accuracy: Math.round((topic.correct / topic.answered) * 100),
+    }))
+    .sort(
+      (left, right) =>
+        right.incorrect - left.incorrect ||
+        left.accuracy - right.accuracy ||
+        right.answered - left.answered,
+    );
+
+  return {
+    answered,
+    correct,
+    incorrect: answered - correct,
+    accuracy: answered ? Math.round((correct / answered) * 100) : 0,
+    topics,
+  };
+});
 const activeQuestionCount = computed(
   () =>
     questions.value.filter((question) => question.status === "active").length,
@@ -138,11 +200,12 @@ function getSubjectName(subjectId: string): string {
   );
 }
 
-function attemptFor(questionId: string): QuestionAttempt {
+function attemptFor(questionId: string): QuestionAttemptState {
   attempts[questionId] ??= {
     selectedOption: null,
     eliminatedOptions: [],
     checked: false,
+    saving: false,
   };
   return attempts[questionId];
 }
@@ -171,6 +234,21 @@ function resetAttempt(questionId: string): void {
     selectedOption: null,
     eliminatedOptions: [],
     checked: false,
+    saving: false,
+  };
+}
+
+function restoreLatestAttempt(question: StudyQuestion): void {
+  const latestAttempt = question.attempts?.at(-1);
+  if (!latestAttempt) {
+    delete attempts[question.id];
+    return;
+  }
+  attempts[question.id] = {
+    selectedOption: latestAttempt.selectedOption,
+    eliminatedOptions: [],
+    checked: true,
+    saving: false,
   };
 }
 
@@ -257,7 +335,7 @@ async function saveQuestion(): Promise<void> {
     );
     if (existingIndex < 0) questions.value.unshift(saved);
     else questions.value[existingIndex] = saved;
-    resetAttempt(saved.id);
+    restoreLatestAttempt(saved);
     formOpen.value = false;
     successMessage.value = editingQuestionId.value
       ? "Questão atualizada."
@@ -327,6 +405,7 @@ async function loadQuestions(): Promise<void> {
     ]);
     content.value = contentResult;
     questions.value = questionResult;
+    for (const question of questionResult) restoreLatestAttempt(question);
     applyTopicFilterFromRoute();
   } catch (error) {
     pageError.value =
@@ -355,9 +434,27 @@ function applyTopicFilterFromRoute(): void {
   topicFilter.value = topic.id;
 }
 
-function checkAnswer(question: StudyQuestion): void {
+async function checkAnswer(question: StudyQuestion): Promise<void> {
   const attempt = attemptFor(question.id);
-  if (attempt.selectedOption !== null) attempt.checked = true;
+  if (attempt.selectedOption === null || attempt.saving) return;
+  pageError.value = "";
+  attempt.saving = true;
+  try {
+    const savedAttempt = await recordQuestionAttempt(
+      question.id,
+      attempt.selectedOption,
+    );
+    question.attempts ??= [];
+    question.attempts.push(savedAttempt);
+    attempt.checked = true;
+  } catch (error) {
+    pageError.value =
+      error instanceof Error
+        ? error.message
+        : "Não foi possível registrar sua resposta.";
+  } finally {
+    attempt.saving = false;
+  }
 }
 
 function questionStatusLabel(status: QuestionStatus): string {
@@ -552,10 +649,14 @@ onMounted(loadQuestions);
             Link direto da questão ou prova
             <input
               v-model="draft.sourceUrl"
-              required
+              :required="draft.sourceName !== generatedQuestionSourceName"
               type="url"
               maxlength="2048"
-              placeholder="https://..."
+              :placeholder="
+                draft.sourceName === generatedQuestionSourceName
+                  ? 'Não se aplica a questões geradas pela IA'
+                  : 'https://...'
+              "
             />
           </label>
           <label>
@@ -653,6 +754,83 @@ onMounted(loadQuestions);
         <p class="questions-count">
           {{ activeQuestionCount }} ativa(s) no banco
         </p>
+      </section>
+
+      <section
+        v-if="!loading"
+        class="panel questions-performance"
+        aria-labelledby="questions-performance-heading"
+      >
+        <div class="questions-performance-heading">
+          <div>
+            <p class="eyebrow">Acompanhamento</p>
+            <h2 id="questions-performance-heading">Seu progresso</h2>
+            <p>
+              Considera a última resposta de cada questão exibida e os filtros
+              atuais.
+            </p>
+          </div>
+        </div>
+
+        <div class="questions-performance-metrics">
+          <article class="questions-performance-metric">
+            <span>Questões respondidas</span>
+            <strong>{{ performanceReport.answered }}</strong>
+          </article>
+          <article class="questions-performance-metric">
+            <span>Taxa de acerto</span>
+            <strong>{{ performanceReport.accuracy }}%</strong>
+            <small>
+              {{ performanceReport.correct }} de
+              {{ performanceReport.answered }} questões
+            </small>
+          </article>
+          <article class="questions-performance-metric">
+            <span>Para revisar</span>
+            <strong>{{ performanceReport.incorrect }}</strong>
+            <small>última resposta incorreta</small>
+          </article>
+        </div>
+
+        <p
+          v-if="performanceReport.answered === 0"
+          class="questions-performance-empty"
+          role="status"
+        >
+          Suas respostas aparecerão aqui. Resolva algumas questões para
+          identificar os tópicos que precisam de revisão.
+        </p>
+        <ul
+          v-else
+          class="questions-performance-topics"
+          aria-label="Desempenho por tópico"
+        >
+          <li
+            v-for="topic in performanceReport.topics"
+            :key="topic.topicId"
+            class="questions-performance-topic"
+            :class="{
+              'questions-performance-topic--needs-review': topic.incorrect > 0,
+            }"
+          >
+            <div class="questions-performance-topic-heading">
+              <div>
+                <h3>{{ topic.topicName }}</h3>
+                <span>
+                  {{ topic.subjectName }} · {{ topic.correct }} acerto(s),
+                  {{ topic.incorrect }} erro(s) na última resposta
+                </span>
+              </div>
+              <strong>{{ topic.accuracy }}%</strong>
+            </div>
+            <progress
+              :value="topic.accuracy"
+              max="100"
+              :aria-label="`Taxa de acerto em ${topic.topicName}`"
+            />
+            <p v-if="topic.incorrect > 0">Priorizar revisão deste tópico.</p>
+          </li>
+        </ul>
       </section>
 
       <p v-if="loading" class="overview-loading" role="status">
@@ -800,10 +978,17 @@ onMounted(loadQuestions);
               v-if="!attemptFor(question.id).checked"
               class="primary-button"
               type="button"
-              :disabled="attemptFor(question.id).selectedOption === null"
+              :disabled="
+                attemptFor(question.id).selectedOption === null ||
+                attemptFor(question.id).saving
+              "
               @click="checkAnswer(question)"
             >
-              Conferir resposta
+              {{
+                attemptFor(question.id).saving
+                  ? "Registrando resposta..."
+                  : "Conferir resposta"
+              }}
             </button>
             <button
               v-else
@@ -839,6 +1024,12 @@ onMounted(loadQuestions);
                   : `Resposta incorreta. Gabarito: alternativa ${optionLetter(question.correctOption)}.`
               }}
             </p>
+            <small
+              v-if="question.attempts?.length"
+              class="question-attempt-count"
+            >
+              Respostas registradas: {{ question.attempts.length }}
+            </small>
           </div>
 
           <section
@@ -862,6 +1053,7 @@ onMounted(loadQuestions);
             <span>
               Fonte:
               <a
+                v-if="question.source.url"
                 :href="question.source.url"
                 target="_blank"
                 rel="noopener noreferrer"
@@ -871,6 +1063,7 @@ onMounted(loadQuestions);
                   · questão {{ question.source.number }}</template
                 >
               </a>
+              <span v-else>{{ question.source.name }}</span>
             </span>
           </footer>
         </article>

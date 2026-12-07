@@ -12,9 +12,11 @@ import { currentUser, logout } from "../auth";
 import AppSelect from "../components/AppSelect.vue";
 import ConfirmDialog from "../components/ConfirmDialog.vue";
 import MaterialPreview from "../components/MaterialPreview.vue";
+import MermaidPreview from "../components/MermaidPreview.vue";
 import { requestConfirmation } from "../confirm-dialog";
 import {
   getContent,
+  isMindmapMaterial,
   type ContentSnapshot,
   type Material,
   type Topic,
@@ -377,7 +379,8 @@ function materialsForTopic(topicId: string): Material[] {
   );
 }
 
-function materialTypeLabel(type: Material["type"]): string {
+function materialTypeLabel(material: Material): string {
+  if (isMindmapMaterial(material)) return "Mapa mental";
   const labels: Record<Material["type"], string> = {
     video: "Videoaula",
     law: "Lei ou norma",
@@ -387,7 +390,7 @@ function materialTypeLabel(type: Material["type"]): string {
     document: "Documento",
     other: "Outro",
   };
-  return labels[type];
+  return labels[material.type];
 }
 
 function hasActiveQuestions(topicId: string): boolean {
@@ -1823,7 +1826,7 @@ function handleStudySessionUpdated(): void {
                             :material="material"
                             size="compact"
                           />
-                          <span>{{ materialTypeLabel(material.type) }}</span>
+                          <span>{{ materialTypeLabel(material) }}</span>
                           <a
                             v-if="material.url"
                             :href="material.url"
@@ -1845,7 +1848,14 @@ function handleStudySessionUpdated(): void {
                           <small v-if="material.professor">
                             Professor: {{ material.professor }}
                           </small>
-                          <small v-if="material.text">{{
+                          <details v-if="isMindmapMaterial(material)">
+                            <summary>Visualizar mapa mental</summary>
+                            <MermaidPreview
+                              :code="material.text"
+                              :title="material.title"
+                            />
+                          </details>
+                          <small v-else-if="material.text">{{
                             material.text
                           }}</small>
                         </span>
@@ -1907,7 +1917,7 @@ function handleStudySessionUpdated(): void {
                     >
                       <span class="planned-topic-material-copy">
                         <MaterialPreview :material="material" size="compact" />
-                        <span>{{ materialTypeLabel(material.type) }}</span>
+                        <span>{{ materialTypeLabel(material) }}</span>
                         <a
                           v-if="material.url"
                           :href="material.url"
@@ -1929,7 +1939,16 @@ function handleStudySessionUpdated(): void {
                         <small v-if="material.professor">
                           Professor: {{ material.professor }}
                         </small>
-                        <small v-if="material.text">{{ material.text }}</small>
+                        <details v-if="isMindmapMaterial(material)">
+                          <summary>Visualizar mapa mental</summary>
+                          <MermaidPreview
+                            :code="material.text"
+                            :title="material.title"
+                          />
+                        </details>
+                        <small v-else-if="material.text">{{
+                          material.text
+                        }}</small>
                       </span>
                     </li>
                   </ul>

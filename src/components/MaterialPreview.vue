@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from "vue";
-import type { Material } from "../content";
+import { isMindmapMaterial, type Material } from "../content";
 
 const props = defineProps<{
   material: Material;
@@ -123,6 +123,8 @@ function retryThumbnail(event: Event) {
       :src="articleIconUrl"
       alt=""
     />
-    <span v-else class="material-symbols-rounded">description</span>
+    <span v-else class="material-symbols-rounded">{{
+      isMindmapMaterial(material) ? "account_tree" : "description"
+    }}</span>
   </component>
 </template>

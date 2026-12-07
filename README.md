@@ -30,9 +30,33 @@ A busca considera disciplinas e tópicos sem diferenciar maiúsculas, minúscula
 
 O progresso da disciplina é a proporção de tópicos no estado **Estudado** em relação ao total de tópicos. Tópicos em **Revisão pendente** continuam fora da contagem de concluídos até que o estado seja atualizado.
 
+No detalhe do tópico, abra pelo botão flutuante no canto inferior direito o
+**Assistente de estudos local**. Ele pode buscar e indexar fontes web, responder
+perguntas com citações, gerar flashcards e mapas mentais, além de criar questões
+objetivas com alternativas para o banco de questões. As questões são vinculadas
+ao tópico e aparecem na aba **Questões**, com um atalho para abri-las filtradas
+por assunto. Após gerar um mapa, você pode visualizá-lo e escolher **Salvar mapa
+mental** para guardá-lo nos materiais do tópico e reabri-lo depois. O chat pode
+ser recolhido; o menu de três pontos oferece as ações de buscar/baixar e
+indexar, ou reindexar os materiais do tópico. O frontend encaminha as ações
+autenticadas à API; Ollama e LanceDB rodam no worker local do usuário. Para usar
+esses recursos, a API precisa estar configurada com a URL e o segredo do worker.
+Se o computador ou o túnel estiver offline, a tela apresenta o erro sem expor o
+segredo ao navegador. Durante a geração de flashcards, mapas e questões, o assistente
+mostra uma estimativa de tokens em tempo real e, ao concluir, as contagens
+exatas do prompt, da resposta e do total.
+Além dos trechos curtos e textos/anotações salvos, o worker extrai
+temporariamente texto de links de materiais HTML e PDF, mesmo quando o material
+já contém anotações; os arquivos originais não são armazenados novamente.
+
 ## Banco de questões
 
-Em **Questões**, adicione uma questão autorizada ou um resumo próprio, vincule-a a um tópico e registre alternativas, gabarito, explicação, banca, concurso, cargo, ano, número e link da fonte. Ao resolver, marque uma alternativa e confira a resposta; o gabarito e a explicação cadastrada aparecem depois da correção. A tesourinha elimina/restaura alternativas durante a tentativa. Questões anuladas ou desatualizadas ficam identificadas e fora da lista padrão de prática. Links do QConcursos e de outras fontes são guardados como referências e abertos no site original; a aplicação não importa nem copia o conteúdo dessas plataformas.
+Em **Questões**, adicione uma questão autorizada ou um resumo próprio, vincule-a a um tópico e registre alternativas, gabarito, explicação, banca, concurso, cargo, ano, número e link da fonte. Questões geradas pela IA ficam identificadas como **Gerada pela IA** e não recebem links fictícios. Ao resolver, marque uma alternativa e confira a resposta; o gabarito e a explicação cadastrada aparecem depois da correção. Cada resposta submetida é salva e restaurada ao recarregar a página, alimentando o painel de desempenho. A tesourinha elimina/restaura alternativas durante a tentativa. Questões anuladas ou desatualizadas ficam identificadas e fora da lista padrão de prática. Links do QConcursos e de outras fontes são guardados como referências e abertos no site original; a aplicação não importa nem copia o conteúdo dessas plataformas.
+
+O painel **Seu progresso** resume questões respondidas, taxa de acerto e questões
+que precisam de revisão. O detalhamento por tópico destaca os assuntos com mais
+erros e considera a resposta mais recente de cada questão, respeitando os
+filtros de disciplina, tópico e situação.
 
 ## Verificações
 

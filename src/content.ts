@@ -37,6 +37,82 @@ export interface Material {
   text: string;
   professor?: string;
   thumbnailUrl?: string;
+  origin?: "user" | "web";
+}
+
+export interface Flashcard {
+  id: string;
+  question: string;
+  answer: string;
+}
+
+const flashcardSessionPrefix = "study-routine-flashcards:v1\n";
+
+export function serializeFlashcardSession(cards: Flashcard[]): string {
+  return `${flashcardSessionPrefix}${JSON.stringify({ version: 1, cards })}`;
+}
+
+export function parseFlashcardSession(value: string): Flashcard[] | null {
+  if (!value.startsWith(flashcardSessionPrefix)) return null;
+
+  try {
+    const parsed: unknown = JSON.parse(
+      value.slice(flashcardSessionPrefix.length),
+    );
+    if (
+      !isRecord(parsed) ||
+      parsed.version !== 1 ||
+      !Array.isArray(parsed.cards) ||
+      parsed.cards.length === 0
+    ) {
+      return null;
+    }
+
+    const cards: Flashcard[] = [];
+    for (const card of parsed.cards) {
+      if (
+        !isRecord(card) ||
+        typeof card.id !== "string" ||
+        !card.id ||
+        typeof card.question !== "string" ||
+        !card.question.trim() ||
+        typeof card.answer !== "string" ||
+        !card.answer.trim()
+      ) {
+        return null;
+      }
+      cards.push({
+        id: card.id,
+        question: card.question,
+        answer: card.answer,
+      });
+    }
+    return cards;
+  } catch {
+    return null;
+  }
+}
+
+export function isFlashcardSessionMaterial(
+  material: Pick<Material, "type" | "text">,
+): boolean {
+  return (
+    material.type === "document" &&
+    material.text.startsWith(flashcardSessionPrefix)
+  );
+}
+
+export function isMindmapMaterial(
+  material: Pick<Material, "type" | "text">,
+): boolean {
+  return (
+    material.type === "document" &&
+    material.text.trimStart().startsWith("mindmap")
+  );
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 export interface ContentSnapshot {

@@ -23,6 +23,7 @@ const question = {
   },
   status: "active",
   statusNote: "",
+  attempts: [],
   createdAt: new Date().toISOString(),
   updatedAt: new Date().toISOString(),
 };
@@ -60,9 +61,8 @@ describe("QuestionsView", () => {
 
   it("eliminates an alternative, checks the selected answer, and shows its explanation", async () => {
     currentUser.value = { id: "user-1", email: "student@example.com" };
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (input: RequestInfo | URL) => {
+    const fetchMock = vi.fn(
+      async (input: RequestInfo | URL, init?: RequestInit) => {
         if (String(input).endsWith("/api/content")) {
           return response({
             subjects: [
@@ -91,9 +91,19 @@ describe("QuestionsView", () => {
             materials: [],
           });
         }
+        if (String(input).endsWith("/api/questions/question-1/attempts")) {
+          expect(init?.method).toBe("POST");
+          expect(JSON.parse(String(init?.body))).toEqual({ selectedOption: 0 });
+          return response({
+            selectedOption: 0,
+            isCorrect: true,
+            attemptedAt: new Date().toISOString(),
+          });
+        }
         return response([question]);
-      }),
+      },
     );
+    vi.stubGlobal("fetch", fetchMock);
 
     const wrapper = await mountQuestionsView();
     const card = wrapper.find(".question-card");
@@ -117,6 +127,14 @@ describe("QuestionsView", () => {
     expect(card.find(".question-option--correct").text()).toContain(
       "Legalidade",
     );
+    expect(
+      fetchMock.mock.calls.some(
+        ([url, init]) =>
+          String(url).endsWith("/api/questions/question-1/attempts") &&
+          init?.method === "POST",
+      ),
+    ).toBe(true);
+    expect(card.text()).toContain("Respostas registradas: 1");
 
     await card.get("button.secondary-button").trigger("click");
     expect(card.find(".question-feedback").exists()).toBe(false);
@@ -274,5 +292,164 @@ describe("QuestionsView", () => {
     const filterButtons = wrapper.findAll('[role="combobox"]');
     expect(filterButtons[0]?.text()).toContain("Banco de Dados");
     expect(filterButtons[1]?.text()).toContain("Modelagem relacional");
+  });
+
+  it("restores the latest saved answer after reloading the question bank", async () => {
+    currentUser.value = { id: "user-1", email: "student@example.com" };
+    const answeredQuestion = {
+      ...question,
+      attempts: [
+        {
+          selectedOption: 1,
+          isCorrect: false,
+          attemptedAt: new Date().toISOString(),
+        },
+      ],
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        if (String(input).endsWith("/api/content")) {
+          return response({
+            subjects: [],
+            topics: [],
+            materials: [],
+          });
+        }
+        return response([answeredQuestion]);
+      }),
+    );
+
+    const wrapper = await mountQuestionsView();
+    const card = wrapper.get(".question-card");
+    expect(card.text()).toContain(
+      "Resposta incorreta. Gabarito: alternativa A.",
+    );
+    expect(card.text()).toContain("Respostas registradas: 1");
+    expect(
+      (card.get('input[type="radio"][value="1"]').element as HTMLInputElement)
+        .checked,
+    ).toBe(true);
+  });
+
+  it("shows generated-question sources as text without inventing a link", async () => {
+    currentUser.value = { id: "user-1", email: "student@example.com" };
+    const generatedQuestion = {
+      ...question,
+      source: {
+        ...question.source,
+        name: "Gerada pela IA",
+        url: "",
+      },
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        if (String(input).endsWith("/api/content")) {
+          return response({
+            subjects: [],
+            topics: [],
+            materials: [],
+          });
+        }
+        return response([generatedQuestion]);
+      }),
+    );
+
+    const wrapper = await mountQuestionsView();
+    expect(wrapper.get(".question-source").text()).toContain(
+      "Fonte: Gerada pela IA",
+    );
+    expect(wrapper.find(".question-source a").exists()).toBe(false);
+  });
+
+  it("summarizes latest answers and prioritizes topics with errors", async () => {
+    currentUser.value = { id: "user-1", email: "student@example.com" };
+    const secondQuestion = {
+      ...question,
+      id: "question-2",
+      topicId: "topic-2",
+      statement: "Qual característica define atomicidade?",
+      attempts: [
+        {
+          selectedOption: 0,
+          isCorrect: true,
+          attemptedAt: new Date().toISOString(),
+        },
+      ],
+    };
+    const answeredQuestion = {
+      ...question,
+      attempts: [
+        {
+          selectedOption: 0,
+          isCorrect: true,
+          attemptedAt: new Date(Date.now() - 1000).toISOString(),
+        },
+        {
+          selectedOption: 1,
+          isCorrect: false,
+          attemptedAt: new Date().toISOString(),
+        },
+      ],
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        if (String(input).endsWith("/api/content")) {
+          return response({
+            subjects: [
+              {
+                id: "subject-1",
+                name: "Banco de Dados",
+                description: "",
+                notes: "",
+                position: 0,
+                archived: false,
+              },
+            ],
+            topics: [
+              {
+                id: "topic-1",
+                subjectId: "subject-1",
+                name: "Princípios da Administração",
+                description: "",
+                notes: "",
+                position: 0,
+                status: "not_started",
+                estimatedMinutes: null,
+                reviewDueAt: null,
+              },
+              {
+                id: "topic-2",
+                subjectId: "subject-1",
+                name: "Atomicidade",
+                description: "",
+                notes: "",
+                position: 1,
+                status: "not_started",
+                estimatedMinutes: null,
+                reviewDueAt: null,
+              },
+            ],
+            materials: [],
+          });
+        }
+        return response([answeredQuestion, secondQuestion]);
+      }),
+    );
+
+    const wrapper = await mountQuestionsView();
+    const metrics = wrapper.findAll(".questions-performance-metric");
+    expect(metrics[0]?.text()).toContain("2");
+    expect(metrics[1]?.text()).toContain("50%");
+    expect(metrics[1]?.text()).toContain("1 de 2");
+    expect(metrics[2]?.text()).toContain("1");
+
+    const topicRows = wrapper.findAll(".questions-performance-topic");
+    expect(topicRows).toHaveLength(2);
+    expect(topicRows[0]?.text()).toContain("Princípios da Administração");
+    expect(topicRows[0]?.text()).toContain("Priorizar revisão deste tópico.");
+    expect(topicRows[1]?.text()).toContain("Atomicidade");
   });
 });

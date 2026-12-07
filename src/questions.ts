@@ -23,8 +23,15 @@ export interface StudyQuestion {
   source: QuestionSource;
   status: QuestionStatus;
   statusNote: string;
+  attempts: QuestionAttempt[];
   createdAt: string;
   updatedAt: string;
+}
+
+export interface QuestionAttempt {
+  selectedOption: number;
+  isCorrect: boolean;
+  attemptedAt: string;
 }
 
 export interface StudyQuestionInput {
@@ -79,4 +86,17 @@ export function deleteQuestion(questionId: string): Promise<{ deleted: true }> {
   return requestApi(`/api/questions/${encodeURIComponent(questionId)}`, {
     method: "DELETE",
   });
+}
+
+export function recordQuestionAttempt(
+  questionId: string,
+  selectedOption: number,
+): Promise<QuestionAttempt> {
+  return requestApi(
+    `/api/questions/${encodeURIComponent(questionId)}/attempts`,
+    {
+      method: "POST",
+      body: jsonBody({ selectedOption }),
+    },
+  );
 }

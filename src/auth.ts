@@ -15,6 +15,7 @@ const apiBaseUrl = import.meta.env.VITE_API_URL || "http://localhost:3000";
 const accessToken = ref<string | null>(null);
 export const currentUser = ref<AuthenticatedUser | null>(null);
 let hasPersistentSession = false;
+let sessionRefresh: Promise<boolean> | null = null;
 
 function apiUrl(path: string): URL {
   return new URL(path, apiBaseUrl);
@@ -83,49 +84,114 @@ export async function requestApi<T>(
   path: string,
   init: RequestInit = {},
 ): Promise<T> {
-  const headers = new Headers(init.headers);
-  if (accessToken.value) {
-    headers.set("authorization", `Bearer ${accessToken.value}`);
-  }
-  if (init.body !== undefined && !headers.has("content-type")) {
-    headers.set("content-type", "application/json");
-  }
-
-  const response = await fetch(apiUrl(path), {
-    ...init,
-    headers,
-    credentials: "include",
-  });
+  const response = await sendApiRequest(path, init);
   if (!response.ok) throw new Error(await getErrorMessage(response));
   return (await response.json()) as T;
 }
 
-export async function restoreSession(): Promise<boolean> {
-  if (currentUser.value) return true;
+export async function requestApiStream(
+  path: string,
+  init: RequestInit,
+  onEvent: (event: unknown) => void,
+): Promise<void> {
+  const response = await sendApiRequest(path, init);
+  if (!response.ok) throw new Error(await getErrorMessage(response));
+  if (!response.body) {
+    throw new Error("A API não iniciou a transmissão da geração.");
+  }
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  const processLine = (line: string): void => {
+    if (!line.trim()) return;
+    let event: unknown;
+    try {
+      event = JSON.parse(line) as unknown;
+    } catch {
+      throw new Error("A API transmitiu um evento de geração inválido.");
+    }
+    onEvent(event);
+  };
 
   try {
-    const response = await fetch(apiUrl("/api/auth/session"), {
-      method: "POST",
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split("\n");
+      buffer = lines.pop() ?? "";
+      for (const line of lines) processLine(line);
+    }
+    buffer += decoder.decode();
+    processLine(buffer);
+  } finally {
+    reader.releaseLock();
+  }
+}
+
+async function sendApiRequest(
+  path: string,
+  init: RequestInit,
+): Promise<Response> {
+  const send = (): Promise<Response> => {
+    const headers = new Headers(init.headers);
+    if (accessToken.value) {
+      headers.set("authorization", `Bearer ${accessToken.value}`);
+    }
+    if (init.body !== undefined && !headers.has("content-type")) {
+      headers.set("content-type", "application/json");
+    }
+    return fetch(apiUrl(path), {
+      ...init,
+      headers,
       credentials: "include",
     });
-    if (response.status === 401) {
+  };
+
+  const response = await send();
+  if (response.status !== 401 || !(await refreshSessionFromCookie())) {
+    return response;
+  }
+  return send();
+}
+
+async function refreshSessionFromCookie(): Promise<boolean> {
+  if (sessionRefresh) return sessionRefresh;
+
+  sessionRefresh = (async () => {
+    try {
+      const response = await fetch(apiUrl("/api/auth/session"), {
+        method: "POST",
+        credentials: "include",
+      });
+      if (response.status === 401) {
+        accessToken.value = null;
+        currentUser.value = null;
+        hasPersistentSession = false;
+        return false;
+      }
+      if (!response.ok) throw new Error(await getErrorMessage(response));
+
+      const result = (await response.json()) as AuthResponse;
+      accessToken.value = result.accessToken;
+      currentUser.value = result.user;
+      hasPersistentSession = true;
+      return true;
+    } catch (error) {
       accessToken.value = null;
       currentUser.value = null;
       hasPersistentSession = false;
+      console.error("Não foi possível restaurar a sessão.", error);
       return false;
     }
-    if (!response.ok) throw new Error(await getErrorMessage(response));
+  })().finally(() => {
+    sessionRefresh = null;
+  });
+  return sessionRefresh;
+}
 
-    const result = (await response.json()) as AuthResponse;
-    accessToken.value = result.accessToken;
-    currentUser.value = result.user;
-    hasPersistentSession = true;
-    return true;
-  } catch (error) {
-    accessToken.value = null;
-    currentUser.value = null;
-    hasPersistentSession = false;
-    console.error("Não foi possível restaurar a sessão.", error);
-    return false;
-  }
+export async function restoreSession(): Promise<boolean> {
+  if (currentUser.value && accessToken.value) return true;
+  return refreshSessionFromCookie();
 }

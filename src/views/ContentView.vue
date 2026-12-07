@@ -3,7 +3,10 @@ import { computed, onMounted, reactive, ref, watch } from "vue";
 import { RouterLink, useRouter } from "vue-router";
 import AppSelect from "../components/AppSelect.vue";
 import ConfirmDialog from "../components/ConfirmDialog.vue";
+import FlashcardSession from "../components/FlashcardSession.vue";
 import MaterialPreview from "../components/MaterialPreview.vue";
+import MermaidPreview from "../components/MermaidPreview.vue";
+import TopicAiPanel from "../components/TopicAiPanel.vue";
 import { currentUser, logout } from "../auth";
 import { requestConfirmation } from "../confirm-dialog";
 import { qconcursosUrl } from "../qconcursos";
@@ -17,6 +20,9 @@ import {
   deleteTopic,
   getContent,
   importStudyMatrix,
+  isFlashcardSessionMaterial,
+  isMindmapMaterial,
+  parseFlashcardSession,
   updateMaterial,
   updateSubject,
   updateTopic,
@@ -56,6 +62,7 @@ const topicFormOpen = ref(false);
 const editingTopicId = ref("");
 const materialFormOpen = ref(false);
 const editingMaterialId = ref("");
+const materialsAccordion = ref<HTMLDetailsElement | null>(null);
 
 const subjectDraft = reactive({ name: "", description: "" });
 const topicDraft = reactive({
@@ -255,6 +262,12 @@ const subjectLaws = computed(() =>
       (matchesSearch(material.title) || matchesSearch(material.text)),
   ),
 );
+const subjectMaterialCount = computed(
+  () =>
+    subjectVideos.value.length +
+    subjectLaws.value.length +
+    subjectMaterials.value.length,
+);
 
 const selectedTopicMaterials = computed(() =>
   content.value.materials.filter(
@@ -287,14 +300,27 @@ function statusLabel(status: StudyStatus): string {
   );
 }
 
-function materialTypeLabel(type: MaterialType): string {
+function materialTypeLabel(material: Material): string {
+  if (isFlashcardSessionMaterial(material)) return "Sessão de flashcards";
+  if (isMindmapMaterial(material)) return "Mapa mental";
   return (
-    materialTypes.find((option) => option.value === type)?.label ?? "Outro"
+    materialTypes.find((option) => option.value === material.type)?.label ??
+    "Outro"
   );
 }
 
-async function loadContent(): Promise<boolean> {
-  loading.value = true;
+function materialOriginLabel(material: Material): string {
+  return material.origin === "web" ? "Busca IA" : "Anexado";
+}
+
+function materialOriginTitle(material: Material): string {
+  return material.origin === "web"
+    ? "Encontrado pela busca da IA"
+    : "Adicionado manualmente";
+}
+
+async function loadContent(showLoading = true): Promise<boolean> {
+  if (showLoading) loading.value = true;
   pageError.value = "";
   try {
     content.value = await getContent();
@@ -326,8 +352,12 @@ async function loadContent(): Promise<boolean> {
         : "Não foi possível carregar seu conteúdo.";
     return false;
   } finally {
-    loading.value = false;
+    if (showLoading) loading.value = false;
   }
+}
+
+async function refreshContent(): Promise<void> {
+  await loadContent(false);
 }
 
 async function performMutation<T>(
@@ -597,6 +627,7 @@ async function removeTopic(topic: Topic) {
 }
 
 function openMaterialForm(material?: Material) {
+  if (materialsAccordion.value) materialsAccordion.value.open = true;
   editingMaterialId.value = material?.id ?? "";
   materialDraft.topicId = material?.topicId ?? selectedTopicId.value;
   materialDraft.title = material?.title ?? "";
@@ -1050,14 +1081,24 @@ function openTopicResult(topic: Topic) {
                 v-for="(topic, index) in visibleTopics"
                 :key="topic.id"
                 class="topic-card"
+                :class="{
+                  'topic-card--selected': topic.id === selectedTopicId,
+                }"
               >
                 <button
                   class="topic-name"
                   type="button"
+                  :aria-pressed="topic.id === selectedTopicId"
                   @click="selectedTopicId = topic.id"
                 >
                   <strong>{{ topic.name }}</strong>
                   <span v-if="topic.description">{{ topic.description }}</span>
+                  <small
+                    v-if="topic.id === selectedTopicId"
+                    class="topic-selection-label"
+                  >
+                    Selecionado para o assistente
+                  </small>
                 </button>
                 <span
                   class="topic-status-label"
@@ -1182,8 +1223,17 @@ function openTopicResult(topic: Topic) {
                     >
                       <span class="topic-linked-material-copy">
                         <MaterialPreview :material="material" size="compact" />
-                        <span class="topic-linked-material-kind">
-                          {{ materialTypeLabel(material.type) }}
+                        <span class="topic-linked-material-labels">
+                          <span class="topic-linked-material-kind">
+                            {{ materialTypeLabel(material) }}
+                          </span>
+                          <span
+                            class="material-origin"
+                            :class="`material-origin--${material.origin === 'web' ? 'web' : 'user'}`"
+                            :title="materialOriginTitle(material)"
+                          >
+                            {{ materialOriginLabel(material) }}
+                          </span>
                         </span>
                         <a
                           v-if="material.url"
@@ -1206,7 +1256,29 @@ function openTopicResult(topic: Topic) {
                         <small v-if="material.professor">
                           Professor: {{ material.professor }}
                         </small>
-                        <small v-if="material.text">{{ material.text }}</small>
+                        <details
+                          v-if="isMindmapMaterial(material)"
+                          class="topic-saved-mindmap"
+                        >
+                          <summary>Visualizar mapa mental</summary>
+                          <MermaidPreview
+                            :code="material.text"
+                            :title="material.title"
+                          />
+                        </details>
+                        <details
+                          v-else-if="isFlashcardSessionMaterial(material)"
+                          class="topic-saved-flashcards"
+                        >
+                          <summary>Estudar sessão de flashcards</summary>
+                          <FlashcardSession
+                            :cards="parseFlashcardSession(material.text) ?? []"
+                            :title="material.title"
+                          />
+                        </details>
+                        <small v-else-if="material.text">
+                          {{ material.text }}
+                        </small>
                       </span>
                     </li>
                   </ul>
@@ -1266,23 +1338,67 @@ function openTopicResult(topic: Topic) {
             >
               Salvar anotações
             </button>
-            <div class="topic-materials">
-              <h3>Links e materiais relacionados</h3>
-              <ul
-                v-if="selectedTopicMaterials.length"
-                class="topic-material-list"
-              >
+            <details
+              v-if="selectedTopicMaterials.length"
+              class="topic-materials"
+            >
+              <summary class="topic-materials-summary">
+                <h3>
+                  Links e materiais relacionados
+                  <span class="topic-materials-count">
+                    {{ selectedTopicMaterials.length }}
+                  </span>
+                </h3>
+              </summary>
+              <ul class="topic-material-list">
                 <li
                   v-for="material in selectedTopicMaterials"
                   :key="material.id"
                   class="topic-material-item"
                 >
                   <div>
-                    <span class="material-kind">
-                      {{ materialTypeLabel(material.type) }}
+                    <span class="topic-material-labels">
+                      <span class="material-kind">
+                        {{ materialTypeLabel(material) }}
+                      </span>
+                      <span
+                        class="material-origin"
+                        :class="`material-origin--${material.origin === 'web' ? 'web' : 'user'}`"
+                        :title="materialOriginTitle(material)"
+                      >
+                        {{ materialOriginLabel(material) }}
+                      </span>
                     </span>
                     <strong>{{ material.title }}</strong>
-                    <p v-if="material.text">{{ material.text }}</p>
+                    <p
+                      v-if="
+                        material.text &&
+                        !isMindmapMaterial(material) &&
+                        !isFlashcardSessionMaterial(material)
+                      "
+                    >
+                      {{ material.text }}
+                    </p>
+                    <details
+                      v-if="isMindmapMaterial(material)"
+                      class="topic-saved-mindmap"
+                    >
+                      <summary>Visualizar mapa mental</summary>
+                      <MermaidPreview
+                        :code="material.text"
+                        :title="material.title"
+                      />
+                    </details>
+                    <details
+                      v-else-if="isFlashcardSessionMaterial(material)"
+                      class="topic-saved-flashcards"
+                    >
+                      <summary>Estudar sessão de flashcards</summary>
+                      <FlashcardSession
+                        :cards="parseFlashcardSession(material.text) ?? []"
+                        :title="material.title"
+                      />
+                    </details>
                     <a
                       v-if="material.url"
                       :href="material.url"
@@ -1324,7 +1440,10 @@ function openTopicResult(topic: Topic) {
                   </div>
                 </li>
               </ul>
-              <p v-else class="field-help">
+            </details>
+            <div v-else class="topic-materials">
+              <h3>Links e materiais relacionados</h3>
+              <p class="field-help">
                 Nenhum link ou material associado a este tópico ainda.
               </p>
             </div>
@@ -1335,12 +1454,439 @@ function openTopicResult(topic: Topic) {
             aria-labelledby="materials-heading"
           >
             <div class="panel-section-heading">
-              <div>
-                <h2 id="materials-heading">Materiais e referências</h2>
-                <p class="panel-subtitle">
-                  Videoaulas, legislação e outros materiais da disciplina.
-                </p>
-              </div>
+              <details ref="materialsAccordion" class="materials-accordion">
+                <summary class="materials-accordion-summary">
+                  <span class="materials-accordion-copy">
+                    <h2 id="materials-heading">
+                      Materiais e referências
+                      <span class="materials-accordion-count">
+                        {{ subjectMaterialCount }}
+                      </span>
+                    </h2>
+                    <span class="panel-subtitle">
+                      Videoaulas, legislação e outros materiais da disciplina.
+                    </span>
+                  </span>
+                </summary>
+                <div class="materials-accordion-content">
+                  <form
+                    v-if="materialFormOpen"
+                    class="content-form"
+                    @submit.prevent="submitMaterial"
+                  >
+                    <h3>
+                      {{
+                        editingMaterialId ? "Editar material" : "Novo material"
+                      }}
+                    </h3>
+                    <label>
+                      Título
+                      <input
+                        v-model="materialDraft.title"
+                        required
+                        maxlength="200"
+                        autocomplete="off"
+                      />
+                    </label>
+                    <label>
+                      Tipo
+                      <AppSelect
+                        v-model="materialDraft.type"
+                        :options="materialTypes"
+                        aria-label="Tipo de material"
+                      />
+                    </label>
+                    <label>
+                      Associar a
+                      <AppSelect
+                        v-model="materialDraft.topicId"
+                        :options="materialTopicOptions"
+                        aria-label="Associar a"
+                      />
+                    </label>
+                    <label>
+                      Link
+                      <span
+                        v-if="
+                          materialDraft.type !== 'video' &&
+                          materialDraft.type !== 'law'
+                        "
+                        class="optional-label"
+                      >
+                        (opcional)
+                      </span>
+                      <input
+                        v-model="materialDraft.url"
+                        type="url"
+                        maxlength="2048"
+                        placeholder="https://..."
+                        :required="
+                          materialDraft.type === 'video' ||
+                          materialDraft.type === 'law'
+                        "
+                      />
+                    </label>
+                    <template v-if="materialDraft.type === 'video'">
+                      <label>
+                        Professor <span class="optional-label">(opcional)</span>
+                        <input
+                          v-model="materialDraft.professor"
+                          maxlength="200"
+                          autocomplete="off"
+                        />
+                      </label>
+                      <label>
+                        Link da miniatura
+                        <span class="optional-label">(opcional)</span>
+                        <input
+                          v-model="materialDraft.thumbnailUrl"
+                          type="url"
+                          maxlength="2048"
+                          placeholder="Detectada automaticamente no YouTube"
+                        />
+                      </label>
+                    </template>
+                    <label>
+                      {{
+                        materialDraft.type === "video"
+                          ? "Descrição da videoaula"
+                          : materialDraft.type === "law"
+                            ? "Descrição da lei ou norma"
+                            : "Texto ou descrição"
+                      }}
+                      <textarea
+                        v-model="materialDraft.text"
+                        rows="3"
+                        maxlength="20000"
+                        placeholder="Adicione uma descrição ou anotação."
+                      />
+                    </label>
+                    <p class="field-help">
+                      Videoaulas do YouTube recebem uma miniatura
+                      automaticamente. Para outros serviços, você pode informar
+                      o link da miniatura. O conteúdo de terceiros não é copiado
+                      para a plataforma.
+                    </p>
+                    <div class="action-row">
+                      <button
+                        class="primary-button"
+                        type="submit"
+                        :disabled="saving"
+                      >
+                        {{ saving ? "Salvando..." : "Salvar material" }}
+                      </button>
+                      <button
+                        class="secondary-button"
+                        type="button"
+                        @click="materialFormOpen = false"
+                      >
+                        Cancelar
+                      </button>
+                    </div>
+                  </form>
+
+                  <section
+                    v-if="subjectVideos.length"
+                    class="subject-media-section video-lessons-section"
+                    aria-labelledby="video-lessons-heading"
+                  >
+                    <h3 id="video-lessons-heading">Videoaulas</h3>
+                    <ul class="video-lesson-list">
+                      <li
+                        v-for="material in subjectVideos"
+                        :key="material.id"
+                        class="video-lesson-card"
+                      >
+                        <MaterialPreview :material="material" size="large" />
+                        <div class="video-lesson-copy">
+                          <span class="material-kind">
+                            Videoaula
+                            <template v-if="material.topicId">
+                              ·
+                              {{
+                                subjectTopics.find(
+                                  (topic) => topic.id === material.topicId,
+                                )?.name
+                              }}
+                            </template>
+                            <template v-else> · Disciplina</template>
+                          </span>
+                          <h4>{{ material.title }}</h4>
+                          <p
+                            v-if="material.professor"
+                            class="video-lesson-professor"
+                          >
+                            Professor: {{ material.professor }}
+                          </p>
+                          <p v-if="material.text">{{ material.text }}</p>
+                          <a
+                            v-if="material.url"
+                            class="video-lesson-open-link"
+                            :href="material.url"
+                            target="_blank"
+                            rel="noopener noreferrer"
+                          >
+                            Abrir videoaula
+                            <span
+                              class="material-symbols-rounded"
+                              aria-hidden="true"
+                            >
+                              open_in_new
+                            </span>
+                            <span class="visually-hidden"
+                              >(abre em nova aba)</span
+                            >
+                          </a>
+                        </div>
+                        <div class="material-actions">
+                          <button
+                            class="icon-action"
+                            type="button"
+                            :disabled="saving || selectedSubject.archived"
+                            :aria-label="`Editar ${material.title}`"
+                            title="Editar videoaula"
+                            @click="openMaterialForm(material)"
+                          >
+                            <span
+                              class="material-symbols-rounded"
+                              aria-hidden="true"
+                            >
+                              edit
+                            </span>
+                          </button>
+                          <button
+                            class="icon-action icon-action--danger"
+                            type="button"
+                            :disabled="saving"
+                            :aria-label="`Remover ${material.title}`"
+                            title="Remover videoaula"
+                            @click="removeMaterial(material)"
+                          >
+                            <span
+                              class="material-symbols-rounded"
+                              aria-hidden="true"
+                            >
+                              delete
+                            </span>
+                          </button>
+                        </div>
+                      </li>
+                    </ul>
+                  </section>
+
+                  <section
+                    v-if="subjectLaws.length"
+                    class="subject-media-section law-materials-section"
+                    aria-labelledby="law-materials-heading"
+                  >
+                    <h3 id="law-materials-heading">Leis e normas</h3>
+                    <ul class="material-list">
+                      <li
+                        v-for="material in subjectLaws"
+                        :key="material.id"
+                        class="material-card law-material-card"
+                      >
+                        <MaterialPreview :material="material" size="compact" />
+                        <div class="material-copy">
+                          <span class="material-kind">
+                            Lei ou norma
+                            <template v-if="material.topicId">
+                              ·
+                              {{
+                                subjectTopics.find(
+                                  (topic) => topic.id === material.topicId,
+                                )?.name
+                              }}
+                            </template>
+                            <template v-else> · Disciplina</template>
+                          </span>
+                          <h3>{{ material.title }}</h3>
+                          <p v-if="material.text">{{ material.text }}</p>
+                          <a
+                            v-if="material.url"
+                            :href="material.url"
+                            target="_blank"
+                            rel="noopener noreferrer"
+                          >
+                            <span
+                              class="material-symbols-rounded"
+                              aria-hidden="true"
+                            >
+                              open_in_new
+                            </span>
+                            Abrir legislação
+                            <span class="visually-hidden"
+                              >(abre em nova aba)</span
+                            >
+                          </a>
+                        </div>
+                        <div class="material-actions">
+                          <button
+                            class="icon-action"
+                            type="button"
+                            :disabled="saving || selectedSubject.archived"
+                            :aria-label="`Editar ${material.title}`"
+                            title="Editar lei ou norma"
+                            @click="openMaterialForm(material)"
+                          >
+                            <span
+                              class="material-symbols-rounded"
+                              aria-hidden="true"
+                            >
+                              edit
+                            </span>
+                          </button>
+                          <button
+                            class="icon-action icon-action--danger"
+                            type="button"
+                            :disabled="saving"
+                            :aria-label="`Remover ${material.title}`"
+                            title="Remover lei ou norma"
+                            @click="removeMaterial(material)"
+                          >
+                            <span
+                              class="material-symbols-rounded"
+                              aria-hidden="true"
+                            >
+                              delete
+                            </span>
+                          </button>
+                        </div>
+                      </li>
+                    </ul>
+                  </section>
+
+                  <section
+                    v-if="subjectMaterials.length"
+                    class="subject-media-section"
+                    aria-labelledby="other-materials-heading"
+                  >
+                    <h3 id="other-materials-heading">Outros materiais</h3>
+                    <ul class="material-list">
+                      <li
+                        v-for="material in subjectMaterials"
+                        :key="material.id"
+                        class="material-card"
+                      >
+                        <div class="material-copy">
+                          <span class="material-card-labels">
+                            <span class="material-kind">
+                              {{ materialTypeLabel(material) }}
+                              <template v-if="material.topicId">
+                                ·
+                                {{
+                                  subjectTopics.find(
+                                    (topic) => topic.id === material.topicId,
+                                  )?.name
+                                }}
+                              </template>
+                              <template v-else> · Disciplina</template>
+                            </span>
+                            <span
+                              class="material-origin"
+                              :class="`material-origin--${material.origin === 'web' ? 'web' : 'user'}`"
+                              :title="materialOriginTitle(material)"
+                            >
+                              {{ materialOriginLabel(material) }}
+                            </span>
+                          </span>
+                          <h3>{{ material.title }}</h3>
+                          <details
+                            v-if="isMindmapMaterial(material)"
+                            class="topic-saved-mindmap"
+                          >
+                            <summary>Visualizar mapa mental</summary>
+                            <MermaidPreview
+                              :code="material.text"
+                              :title="material.title"
+                            />
+                          </details>
+                          <details
+                            v-else-if="isFlashcardSessionMaterial(material)"
+                            class="topic-saved-flashcards"
+                          >
+                            <summary>Estudar sessão de flashcards</summary>
+                            <FlashcardSession
+                              :cards="
+                                parseFlashcardSession(material.text) ?? []
+                              "
+                              :title="material.title"
+                            />
+                          </details>
+                          <p
+                            v-else-if="
+                              material.text &&
+                              !isFlashcardSessionMaterial(material)
+                            "
+                          >
+                            {{ material.text }}
+                          </p>
+                          <a
+                            v-if="material.url"
+                            :href="material.url"
+                            target="_blank"
+                            rel="noopener noreferrer"
+                          >
+                            <span
+                              class="material-symbols-rounded"
+                              aria-hidden="true"
+                            >
+                              open_in_new
+                            </span>
+                            Abrir referência externa
+                            <span class="visually-hidden"
+                              >(abre em nova aba)</span
+                            >
+                          </a>
+                        </div>
+                        <div class="material-actions">
+                          <button
+                            class="icon-action"
+                            type="button"
+                            :disabled="saving || selectedSubject.archived"
+                            :aria-label="`Editar ${material.title}`"
+                            title="Editar material"
+                            @click="openMaterialForm(material)"
+                          >
+                            <span
+                              class="material-symbols-rounded"
+                              aria-hidden="true"
+                            >
+                              edit
+                            </span>
+                          </button>
+                          <button
+                            class="icon-action icon-action--danger"
+                            type="button"
+                            :disabled="saving"
+                            :aria-label="`Remover ${material.title}`"
+                            title="Remover material"
+                            @click="removeMaterial(material)"
+                          >
+                            <span
+                              class="material-symbols-rounded"
+                              aria-hidden="true"
+                            >
+                              delete
+                            </span>
+                          </button>
+                        </div>
+                      </li>
+                    </ul>
+                  </section>
+                  <p
+                    v-if="
+                      !subjectVideos.length &&
+                      !subjectLaws.length &&
+                      !subjectMaterials.length
+                    "
+                    class="inline-empty"
+                  >
+                    Nenhum material corresponde aos filtros atuais. Você pode
+                    adicionar um link ou uma referência em texto.
+                  </p>
+                </div>
+              </details>
               <button
                 class="primary-button"
                 type="button"
@@ -1349,342 +1895,6 @@ function openTopicResult(topic: Topic) {
                 Adicionar material
               </button>
             </div>
-
-            <form
-              v-if="materialFormOpen"
-              class="content-form"
-              @submit.prevent="submitMaterial"
-            >
-              <h3>
-                {{ editingMaterialId ? "Editar material" : "Novo material" }}
-              </h3>
-              <label>
-                Título
-                <input
-                  v-model="materialDraft.title"
-                  required
-                  maxlength="200"
-                  autocomplete="off"
-                />
-              </label>
-              <label>
-                Tipo
-                <AppSelect
-                  v-model="materialDraft.type"
-                  :options="materialTypes"
-                  aria-label="Tipo de material"
-                />
-              </label>
-              <label>
-                Associar a
-                <AppSelect
-                  v-model="materialDraft.topicId"
-                  :options="materialTopicOptions"
-                  aria-label="Associar a"
-                />
-              </label>
-              <label>
-                Link
-                <span
-                  v-if="
-                    materialDraft.type !== 'video' &&
-                    materialDraft.type !== 'law'
-                  "
-                  class="optional-label"
-                >
-                  (opcional)
-                </span>
-                <input
-                  v-model="materialDraft.url"
-                  type="url"
-                  maxlength="2048"
-                  placeholder="https://..."
-                  :required="
-                    materialDraft.type === 'video' ||
-                    materialDraft.type === 'law'
-                  "
-                />
-              </label>
-              <template v-if="materialDraft.type === 'video'">
-                <label>
-                  Professor <span class="optional-label">(opcional)</span>
-                  <input
-                    v-model="materialDraft.professor"
-                    maxlength="200"
-                    autocomplete="off"
-                  />
-                </label>
-                <label>
-                  Link da miniatura
-                  <span class="optional-label">(opcional)</span>
-                  <input
-                    v-model="materialDraft.thumbnailUrl"
-                    type="url"
-                    maxlength="2048"
-                    placeholder="Detectada automaticamente no YouTube"
-                  />
-                </label>
-              </template>
-              <label>
-                {{
-                  materialDraft.type === "video"
-                    ? "Descrição da videoaula"
-                    : materialDraft.type === "law"
-                      ? "Descrição da lei ou norma"
-                      : "Texto ou descrição"
-                }}
-                <textarea
-                  v-model="materialDraft.text"
-                  rows="3"
-                  maxlength="20000"
-                  placeholder="Adicione uma descrição ou anotação."
-                />
-              </label>
-              <p class="field-help">
-                Videoaulas do YouTube recebem uma miniatura automaticamente.
-                Para outros serviços, você pode informar o link da miniatura. O
-                conteúdo de terceiros não é copiado para a plataforma.
-              </p>
-              <div class="action-row">
-                <button class="primary-button" type="submit" :disabled="saving">
-                  {{ saving ? "Salvando..." : "Salvar material" }}
-                </button>
-                <button
-                  class="secondary-button"
-                  type="button"
-                  @click="materialFormOpen = false"
-                >
-                  Cancelar
-                </button>
-              </div>
-            </form>
-
-            <section
-              v-if="subjectVideos.length"
-              class="subject-media-section video-lessons-section"
-              aria-labelledby="video-lessons-heading"
-            >
-              <h3 id="video-lessons-heading">Videoaulas</h3>
-              <ul class="video-lesson-list">
-                <li
-                  v-for="material in subjectVideos"
-                  :key="material.id"
-                  class="video-lesson-card"
-                >
-                  <MaterialPreview :material="material" size="large" />
-                  <div class="video-lesson-copy">
-                    <span class="material-kind">
-                      Videoaula
-                      <template v-if="material.topicId">
-                        ·
-                        {{
-                          subjectTopics.find(
-                            (topic) => topic.id === material.topicId,
-                          )?.name
-                        }}
-                      </template>
-                      <template v-else> · Disciplina</template>
-                    </span>
-                    <h4>{{ material.title }}</h4>
-                    <p v-if="material.professor" class="video-lesson-professor">
-                      Professor: {{ material.professor }}
-                    </p>
-                    <p v-if="material.text">{{ material.text }}</p>
-                    <a
-                      v-if="material.url"
-                      class="video-lesson-open-link"
-                      :href="material.url"
-                      target="_blank"
-                      rel="noopener noreferrer"
-                    >
-                      Abrir videoaula
-                      <span class="material-symbols-rounded" aria-hidden="true">
-                        open_in_new
-                      </span>
-                      <span class="visually-hidden">(abre em nova aba)</span>
-                    </a>
-                  </div>
-                  <div class="material-actions">
-                    <button
-                      class="icon-action"
-                      type="button"
-                      :disabled="saving || selectedSubject.archived"
-                      :aria-label="`Editar ${material.title}`"
-                      title="Editar videoaula"
-                      @click="openMaterialForm(material)"
-                    >
-                      <span class="material-symbols-rounded" aria-hidden="true">
-                        edit
-                      </span>
-                    </button>
-                    <button
-                      class="icon-action icon-action--danger"
-                      type="button"
-                      :disabled="saving"
-                      :aria-label="`Remover ${material.title}`"
-                      title="Remover videoaula"
-                      @click="removeMaterial(material)"
-                    >
-                      <span class="material-symbols-rounded" aria-hidden="true">
-                        delete
-                      </span>
-                    </button>
-                  </div>
-                </li>
-              </ul>
-            </section>
-
-            <section
-              v-if="subjectLaws.length"
-              class="subject-media-section law-materials-section"
-              aria-labelledby="law-materials-heading"
-            >
-              <h3 id="law-materials-heading">Leis e normas</h3>
-              <ul class="material-list">
-                <li
-                  v-for="material in subjectLaws"
-                  :key="material.id"
-                  class="material-card law-material-card"
-                >
-                  <MaterialPreview :material="material" size="compact" />
-                  <div class="material-copy">
-                    <span class="material-kind">
-                      Lei ou norma
-                      <template v-if="material.topicId">
-                        ·
-                        {{
-                          subjectTopics.find(
-                            (topic) => topic.id === material.topicId,
-                          )?.name
-                        }}
-                      </template>
-                      <template v-else> · Disciplina</template>
-                    </span>
-                    <h3>{{ material.title }}</h3>
-                    <p v-if="material.text">{{ material.text }}</p>
-                    <a
-                      v-if="material.url"
-                      :href="material.url"
-                      target="_blank"
-                      rel="noopener noreferrer"
-                    >
-                      <span class="material-symbols-rounded" aria-hidden="true">
-                        open_in_new
-                      </span>
-                      Abrir legislação
-                      <span class="visually-hidden">(abre em nova aba)</span>
-                    </a>
-                  </div>
-                  <div class="material-actions">
-                    <button
-                      class="icon-action"
-                      type="button"
-                      :disabled="saving || selectedSubject.archived"
-                      :aria-label="`Editar ${material.title}`"
-                      title="Editar lei ou norma"
-                      @click="openMaterialForm(material)"
-                    >
-                      <span class="material-symbols-rounded" aria-hidden="true">
-                        edit
-                      </span>
-                    </button>
-                    <button
-                      class="icon-action icon-action--danger"
-                      type="button"
-                      :disabled="saving"
-                      :aria-label="`Remover ${material.title}`"
-                      title="Remover lei ou norma"
-                      @click="removeMaterial(material)"
-                    >
-                      <span class="material-symbols-rounded" aria-hidden="true">
-                        delete
-                      </span>
-                    </button>
-                  </div>
-                </li>
-              </ul>
-            </section>
-
-            <section
-              v-if="subjectMaterials.length"
-              class="subject-media-section"
-              aria-labelledby="other-materials-heading"
-            >
-              <h3 id="other-materials-heading">Outros materiais</h3>
-              <ul class="material-list">
-                <li
-                  v-for="material in subjectMaterials"
-                  :key="material.id"
-                  class="material-card"
-                >
-                  <div class="material-copy">
-                    <span class="material-kind">
-                      {{ materialTypeLabel(material.type) }}
-                      <template v-if="material.topicId">
-                        ·
-                        {{
-                          subjectTopics.find(
-                            (topic) => topic.id === material.topicId,
-                          )?.name
-                        }}
-                      </template>
-                      <template v-else> · Disciplina</template>
-                    </span>
-                    <h3>{{ material.title }}</h3>
-                    <p v-if="material.text">{{ material.text }}</p>
-                    <a
-                      v-if="material.url"
-                      :href="material.url"
-                      target="_blank"
-                      rel="noopener noreferrer"
-                    >
-                      <span class="material-symbols-rounded" aria-hidden="true">
-                        open_in_new
-                      </span>
-                      Abrir referência externa
-                      <span class="visually-hidden">(abre em nova aba)</span>
-                    </a>
-                  </div>
-                  <div class="material-actions">
-                    <button
-                      class="icon-action"
-                      type="button"
-                      :disabled="saving || selectedSubject.archived"
-                      :aria-label="`Editar ${material.title}`"
-                      title="Editar material"
-                      @click="openMaterialForm(material)"
-                    >
-                      <span class="material-symbols-rounded" aria-hidden="true">
-                        edit
-                      </span>
-                    </button>
-                    <button
-                      class="icon-action icon-action--danger"
-                      type="button"
-                      :disabled="saving"
-                      :aria-label="`Remover ${material.title}`"
-                      title="Remover material"
-                      @click="removeMaterial(material)"
-                    >
-                      <span class="material-symbols-rounded" aria-hidden="true">
-                        delete
-                      </span>
-                    </button>
-                  </div>
-                </li>
-              </ul>
-            </section>
-            <p
-              v-if="
-                !subjectVideos.length &&
-                !subjectLaws.length &&
-                !subjectMaterials.length
-              "
-              class="inline-empty"
-            >
-              Nenhum material corresponde aos filtros atuais. Você pode
-              adicionar um link ou uma referência em texto.
-            </p>
           </section>
         </section>
 
@@ -1740,5 +1950,14 @@ function openTopicResult(topic: Topic) {
       </section>
     </main>
   </div>
+  <TopicAiPanel
+    v-if="selectedTopic && selectedSubject"
+    :key="selectedTopic.id"
+    :subject-id="selectedSubject.id"
+    :topic-id="selectedTopic.id"
+    :topic-name="selectedTopic.name"
+    :disabled="selectedSubject?.archived"
+    @materials-updated="refreshContent"
+  />
   <ConfirmDialog />
 </template>
