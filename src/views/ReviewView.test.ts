@@ -80,16 +80,19 @@ function reviewMaterial(
   subjectId: string,
   topicId: string,
   question: string,
+  stage: "new" | "learning" | "review" = "new",
+  dueAt = "2000-01-01T12:00:00.000Z",
 ): Material {
   const card: ReviewFlashcard = {
     id: `${id}-card`,
     question,
     answer: `Resposta de ${question}`,
-    repetitions: 0,
-    intervalSeconds: 0,
+    repetitions: stage === "new" ? 0 : 1,
+    intervalSeconds:
+      stage === "new" ? 0 : stage === "learning" ? 6 * 60 : 2 * 24 * 60 * 60,
     easeFactor: 2.5,
-    dueAt: "2000-01-01T12:00:00.000Z",
-    lastReviewedAt: null,
+    dueAt,
+    lastReviewedAt: stage === "new" ? null : "2000-01-01T12:00:00.000Z",
   };
   return {
     id,
@@ -312,5 +315,50 @@ describe("ReviewView", () => {
     await flushPromises();
     expect(wrapper.find('[role="dialog"]').exists()).toBe(false);
     expect(document.body.style.overflow).toBe("");
+  });
+
+  it("shows due cards in separate new, learning, and review columns", async () => {
+    routeState.query.topicId = undefined;
+    snapshot.materials = [
+      reviewMaterial("new-deck", "subject-1", "topic-1", "Novo"),
+      reviewMaterial(
+        "learning-deck",
+        "subject-1",
+        "topic-1",
+        "Aprendendo",
+        "learning",
+      ),
+      reviewMaterial(
+        "review-deck",
+        "subject-1",
+        "topic-1",
+        "Revisão",
+        "review",
+      ),
+      reviewMaterial(
+        "future-deck",
+        "subject-1",
+        "topic-1",
+        "Agendado",
+        "review",
+        "2099-01-01T12:00:00.000Z",
+      ),
+    ];
+
+    const wrapper = mount(ReviewView, {
+      global: {
+        stubs: { RouterLink: { template: "<a><slot /></a>" } },
+      },
+    });
+    await flushPromises();
+
+    expect(wrapper.find(".review-deck-columns").text()).toContain("Aprender");
+    const counts = wrapper.findAll(".review-deck-item--all .review-deck-count");
+    expect(counts.map((count) => count.text())).toEqual(["1", "1", "1"]);
+    expect(counts.map((count) => count.classes())).toEqual([
+      expect.arrayContaining(["review-deck-count--new"]),
+      expect.arrayContaining(["review-deck-count--learning"]),
+      expect.arrayContaining(["review-deck-count--review"]),
+    ]);
   });
 });

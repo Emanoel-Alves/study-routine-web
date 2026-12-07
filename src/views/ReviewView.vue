@@ -42,9 +42,12 @@ interface ReviewQueueItem {
 }
 
 interface ReviewDeckCounts {
-  pending: number;
-  total: number;
+  new: number;
+  learning: number;
+  review: number;
 }
+
+const reviewDaySeconds = 24 * 60 * 60;
 
 const route = useRoute();
 const router = useRouter();
@@ -122,41 +125,47 @@ const allDeckCounts = computed(() => countReviewCards(reviewCards.value));
 const subjectDeckCounts = computed<Record<string, ReviewDeckCounts>>(() => {
   const counts: Record<string, ReviewDeckCounts> = {};
   for (const subject of content.value.subjects) {
-    counts[subject.id] = { pending: 0, total: 0 };
+    counts[subject.id] = emptyReviewDeckCounts();
   }
   for (const { card, topic } of reviewCards.value) {
     const count = counts[topic.subjectId];
     if (!count) continue;
-    count.total += 1;
-    if (isReviewDue(card)) count.pending += 1;
+    addDueCardToCounts(count, card);
   }
   return counts;
 });
 const topicDeckCounts = computed<Record<string, ReviewDeckCounts>>(() => {
   const counts: Record<string, ReviewDeckCounts> = {};
   for (const topic of content.value.topics) {
-    counts[topic.id] = { pending: 0, total: 0 };
+    counts[topic.id] = emptyReviewDeckCounts();
   }
   for (const { card, topic } of reviewCards.value) {
     const count = counts[topic.id];
     if (!count) continue;
-    count.total += 1;
-    if (isReviewDue(card)) count.pending += 1;
+    addDueCardToCounts(count, card);
   }
   return counts;
 });
 const activeDeckCounts = computed(() =>
   selectedTopicId.value
     ? (topicDeckCounts.value[selectedTopicId.value] ?? {
-        pending: 0,
-        total: 0,
+        new: 0,
+        learning: 0,
+        review: 0,
       })
     : selectedSubjectId.value
       ? (subjectDeckCounts.value[selectedSubjectId.value] ?? {
-          pending: 0,
-          total: 0,
+          new: 0,
+          learning: 0,
+          review: 0,
         })
       : allDeckCounts.value,
+);
+const activePendingCount = computed(
+  () =>
+    activeDeckCounts.value.new +
+    activeDeckCounts.value.learning +
+    activeDeckCounts.value.review,
 );
 const activeDeckLabel = computed(() => {
   if (selectedTopicId.value) {
@@ -187,10 +196,27 @@ const progress = computed(() =>
 );
 
 function countReviewCards(cards: ReviewQueueItem[]): ReviewDeckCounts {
-  return {
-    pending: cards.filter(({ card }) => isReviewDue(card)).length,
-    total: cards.length,
-  };
+  const counts = emptyReviewDeckCounts();
+  for (const { card } of cards) addDueCardToCounts(counts, card);
+  return counts;
+}
+
+function emptyReviewDeckCounts(): ReviewDeckCounts {
+  return { new: 0, learning: 0, review: 0 };
+}
+
+function addDueCardToCounts(
+  counts: ReviewDeckCounts,
+  card: ReviewFlashcard,
+): void {
+  if (!isReviewDue(card)) return;
+  if (!card.lastReviewedAt) {
+    counts.new += 1;
+  } else if (card.intervalSeconds < reviewDaySeconds) {
+    counts.learning += 1;
+  } else {
+    counts.review += 1;
+  }
 }
 
 function selectReviewDeck(subjectId = "", topicId = ""): void {
@@ -531,8 +557,9 @@ onBeforeUnmount(() => {
             </div>
             <div class="review-deck-columns" aria-hidden="true">
               <span>Baralho</span>
-              <span>Pendentes</span>
-              <span>Todos</span>
+              <span class="review-deck-count--new">Novo</span>
+              <span class="review-deck-count--learning">Aprender</span>
+              <span class="review-deck-count--review">Revisar</span>
             </div>
             <button
               class="review-deck-item review-deck-item--all"
@@ -545,10 +572,15 @@ onBeforeUnmount(() => {
               @click="selectAllReviewDecks"
             >
               <span class="review-deck-name">Todos os conteúdos</span>
-              <span class="review-deck-count review-deck-count--pending">
-                {{ allDeckCounts.pending }}
+              <span class="review-deck-count review-deck-count--new">
+                {{ allDeckCounts.new }}
               </span>
-              <span class="review-deck-count">{{ allDeckCounts.total }}</span>
+              <span class="review-deck-count review-deck-count--learning">
+                {{ allDeckCounts.learning }}
+              </span>
+              <span class="review-deck-count review-deck-count--review">
+                {{ allDeckCounts.review }}
+              </span>
             </button>
             <div
               v-for="subject in content.subjects"
@@ -569,11 +601,14 @@ onBeforeUnmount(() => {
                   @click="selectSubject(subject.id)"
                 >
                   <span class="review-deck-name">{{ subject.name }}</span>
-                  <span class="review-deck-count review-deck-count--pending">
-                    {{ subjectDeckCounts[subject.id]?.pending ?? 0 }}
+                  <span class="review-deck-count review-deck-count--new">
+                    {{ subjectDeckCounts[subject.id]?.new ?? 0 }}
                   </span>
-                  <span class="review-deck-count">
-                    {{ subjectDeckCounts[subject.id]?.total ?? 0 }}
+                  <span class="review-deck-count review-deck-count--learning">
+                    {{ subjectDeckCounts[subject.id]?.learning ?? 0 }}
+                  </span>
+                  <span class="review-deck-count review-deck-count--review">
+                    {{ subjectDeckCounts[subject.id]?.review ?? 0 }}
                   </span>
                 </button>
                 <button
@@ -613,11 +648,14 @@ onBeforeUnmount(() => {
                   @click="selectTopic(subject.id, topic.id)"
                 >
                   <span class="review-deck-name">{{ topic.name }}</span>
-                  <span class="review-deck-count review-deck-count--pending">
-                    {{ topicDeckCounts[topic.id]?.pending ?? 0 }}
+                  <span class="review-deck-count review-deck-count--new">
+                    {{ topicDeckCounts[topic.id]?.new ?? 0 }}
                   </span>
-                  <span class="review-deck-count">
-                    {{ topicDeckCounts[topic.id]?.total ?? 0 }}
+                  <span class="review-deck-count review-deck-count--learning">
+                    {{ topicDeckCounts[topic.id]?.learning ?? 0 }}
+                  </span>
+                  <span class="review-deck-count review-deck-count--review">
+                    {{ topicDeckCounts[topic.id]?.review ?? 0 }}
                   </span>
                 </button>
               </div>
@@ -642,7 +680,7 @@ onBeforeUnmount(() => {
               {{ activeDeckLabel }}
             </span>
             <span class="review-mobile-filter-count">
-              {{ activeDeckCounts.pending }} pendentes
+              {{ activePendingCount }} pendentes
             </span>
           </button>
           <section
@@ -756,9 +794,9 @@ onBeforeUnmount(() => {
 
 .review-browser {
   display: grid;
-  grid-template-columns: minmax(230px, 300px) minmax(0, 1fr);
+  grid-template-columns: minmax(300px, 360px) minmax(0, 1fr);
   align-items: start;
-  gap: 18px;
+  gap: 24px;
 }
 
 .review-deck-layer {
@@ -771,10 +809,11 @@ onBeforeUnmount(() => {
   min-height: 0;
   max-height: min(680px, calc(100vh - 180px));
   align-content: start;
-  gap: 7px;
+  gap: 9px;
   overflow-y: auto;
-  padding: 14px;
+  padding: 14px 24px 14px 14px;
   position: sticky;
+  scrollbar-gutter: stable;
   top: 20px;
 }
 
@@ -800,13 +839,13 @@ onBeforeUnmount(() => {
 .review-deck-columns,
 .review-deck-item {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 48px 36px;
+  grid-template-columns: minmax(0, 1fr) 32px 54px 48px;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
 }
 
 .review-deck-columns {
-  padding: 8px 8px 5px;
+  padding: 10px 8px 7px;
   border-bottom: 1px solid var(--color-border);
   color: var(--color-muted);
   font-size: 10px;
@@ -821,7 +860,7 @@ onBeforeUnmount(() => {
 .review-deck-item {
   width: 100%;
   min-width: 0;
-  padding: 8px;
+  padding: 10px 8px;
   border: 0;
   border-radius: 8px;
   background: transparent;
@@ -874,14 +913,22 @@ onBeforeUnmount(() => {
   font-variant-numeric: tabular-nums;
 }
 
-.review-deck-count--pending {
-  color: var(--color-primary-dark);
-  font-weight: 700;
+.review-deck-count--new {
+  color: #438ce5;
+}
+
+.review-deck-count--learning {
+  color: #e15b64;
+}
+
+.review-deck-count--review {
+  color: #2e9b5b;
+  font-weight: 650;
 }
 
 .review-deck-group {
   display: grid;
-  gap: 2px;
+  gap: 4px;
 }
 
 .review-deck-group-row {
