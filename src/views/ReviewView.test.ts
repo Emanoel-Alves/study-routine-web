@@ -276,27 +276,29 @@ describe("ReviewView", () => {
     });
     await flushPromises();
 
-    const subjectButtons = wrapper.findAll(".review-deck-item--subject");
-    const topicButtons = wrapper.findAll(".review-deck-item--topic");
-    expect(subjectButtons).toHaveLength(2);
-    expect(topicButtons).toHaveLength(3);
+    const subjectFilter = wrapper.get(
+      'select[aria-label="Filtrar por conteúdo"]',
+    );
+    const topicFilter = wrapper.get('select[aria-label="Filtrar por tópico"]');
+    expect(topicFilter.attributes("disabled")).toBeDefined();
 
-    await subjectButtons[0]?.trigger("click");
+    await subjectFilter.setValue("subject-1");
     expect(wrapper.text()).toContain("0 / 2 revisados");
+    expect(topicFilter.attributes("disabled")).toBeUndefined();
 
-    await topicButtons[1]?.trigger("click");
+    await topicFilter.setValue("topic-2");
     expect(wrapper.get(".review-study-heading .eyebrow").text()).toContain(
       "Índices",
     );
     expect(wrapper.text()).toContain("0 / 1 revisados");
 
-    await subjectButtons[0]?.trigger("click");
+    await topicFilter.setValue("");
     expect(wrapper.get(".review-study-heading .eyebrow").text()).toContain(
       "Normalização",
     );
     expect(wrapper.text()).toContain("0 / 2 revisados");
 
-    await wrapper.get(".review-deck-item--all").trigger("click");
+    await subjectFilter.setValue("");
     expect(wrapper.text()).toContain("0 / 3 revisados");
   });
 });
