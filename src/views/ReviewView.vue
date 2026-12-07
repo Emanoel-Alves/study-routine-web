@@ -1,5 +1,12 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from "vue";
+import {
+  computed,
+  nextTick,
+  onBeforeUnmount,
+  onMounted,
+  ref,
+  watch,
+} from "vue";
 import { RouterLink, useRoute, useRouter } from "vue-router";
 import { currentUser, logout } from "../auth";
 import {
@@ -56,6 +63,11 @@ const sessionTotal = ref(0);
 const answerRevealed = ref(false);
 const selectedSubjectId = ref("");
 const selectedTopicId = ref("");
+const expandedSubjectId = ref("");
+const deckDialogOpen = ref(false);
+const mobileDeckTrigger = ref<HTMLButtonElement | null>(null);
+const mobileDeckClose = ref<HTMLButtonElement | null>(null);
+const previousBodyOverflow = ref("");
 
 const requestedTopicId = computed(() =>
   typeof route.query.topicId === "string" ? route.query.topicId : "",
@@ -146,6 +158,22 @@ const activeDeckCounts = computed(() =>
         })
       : allDeckCounts.value,
 );
+const activeDeckLabel = computed(() => {
+  if (selectedTopicId.value) {
+    return (
+      content.value.topics.find((topic) => topic.id === selectedTopicId.value)
+        ?.name ?? "Tópico selecionado"
+    );
+  }
+  if (selectedSubjectId.value) {
+    return (
+      content.value.subjects.find(
+        (subject) => subject.id === selectedSubjectId.value,
+      )?.name ?? "Conteúdo selecionado"
+    );
+  }
+  return "Todos os conteúdos";
+});
 const subjectName = (topic: Topic): string =>
   content.value.subjects.find((subject) => subject.id === topic.subjectId)
     ?.name ?? "Disciplina";
@@ -174,16 +202,36 @@ function selectReviewDeck(subjectId = "", topicId = ""): void {
   sessionTotal.value = dueCards.value.length;
 }
 
-function selectSubjectFilter(event: Event): void {
-  const target = event.target;
-  if (!(target instanceof HTMLSelectElement)) return;
-  selectReviewDeck(target.value);
+function selectAllReviewDecks(): void {
+  selectReviewDeck();
+  expandedSubjectId.value = "";
+  deckDialogOpen.value = false;
 }
 
-function selectTopicFilter(event: Event): void {
-  const target = event.target;
-  if (!(target instanceof HTMLSelectElement)) return;
-  selectReviewDeck(selectedSubjectId.value, target.value);
+function selectSubject(subjectId: string): void {
+  selectReviewDeck(subjectId);
+  expandedSubjectId.value = subjectId;
+}
+
+function selectTopic(subjectId: string, topicId: string): void {
+  selectReviewDeck(subjectId, topicId);
+  expandedSubjectId.value = subjectId;
+  deckDialogOpen.value = false;
+}
+
+function toggleSubjectTopics(subjectId: string): void {
+  expandedSubjectId.value =
+    expandedSubjectId.value === subjectId ? "" : subjectId;
+}
+
+function closeDeckDialog(): void {
+  deckDialogOpen.value = false;
+}
+
+function handleDeckDialogKeydown(event: KeyboardEvent): void {
+  if (event.key === "Escape" && deckDialogOpen.value) {
+    closeDeckDialog();
+  }
 }
 
 function artifactInput(material: Material, text: string): MaterialInput {
@@ -325,6 +373,7 @@ async function loadReview(): Promise<void> {
       }
       selectedSubjectId.value = selectedTopic.value.subjectId;
       selectedTopicId.value = selectedTopic.value.id;
+      expandedSubjectId.value = selectedTopic.value.subjectId;
       sessionTotal.value = dueCards.value.length;
       await generateTopicDeck(selectedTopic.value);
       sessionTotal.value = dueCards.value.length;
@@ -357,7 +406,31 @@ async function logoutAndReturnToLogin(): Promise<void> {
   await router.replace({ name: "login" });
 }
 
-onMounted(loadReview);
+watch(deckDialogOpen, async (isOpen) => {
+  if (typeof document === "undefined") return;
+  if (isOpen) {
+    previousBodyOverflow.value = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    await nextTick();
+    mobileDeckClose.value?.focus();
+    return;
+  }
+  document.body.style.overflow = previousBodyOverflow.value;
+  await nextTick();
+  mobileDeckTrigger.value?.focus();
+});
+
+onMounted(() => {
+  window.addEventListener("keydown", handleDeckDialogKeydown);
+  void loadReview();
+});
+
+onBeforeUnmount(() => {
+  window.removeEventListener("keydown", handleDeckDialogKeydown);
+  if (deckDialogOpen.value && typeof document !== "undefined") {
+    document.body.style.overflow = previousBodyOverflow.value;
+  }
+});
 </script>
 
 <template>
@@ -426,81 +499,152 @@ onMounted(loadReview);
       </p>
 
       <div v-else class="review-browser">
-        <section
-          class="review-deck-panel panel"
-          aria-label="Filtros da revisão"
+        <div
+          class="review-deck-layer"
+          :class="{ 'review-deck-layer--open': deckDialogOpen }"
+          @click.self="closeDeckDialog"
         >
-          <div class="review-deck-heading">
-            <div>
-              <h2>Filtrar revisão</h2>
-              <p>Escolha um conteúdo e, se quiser, um tópico.</p>
+          <section
+            id="review-deck-panel"
+            class="review-deck-panel panel"
+            :role="deckDialogOpen ? 'dialog' : undefined"
+            :aria-modal="deckDialogOpen ? 'true' : undefined"
+            aria-labelledby="review-deck-title"
+          >
+            <div class="review-deck-heading">
+              <div>
+                <h2 id="review-deck-title">Conteúdos</h2>
+                <p>Selecione um conteúdo ou abra para escolher um tópico.</p>
+              </div>
+              <button
+                v-if="deckDialogOpen"
+                ref="mobileDeckClose"
+                class="icon-action review-deck-close"
+                type="button"
+                aria-label="Fechar lista de conteúdos"
+                @click="closeDeckDialog"
+              >
+                <span class="material-symbols-rounded" aria-hidden="true">
+                  close
+                </span>
+              </button>
             </div>
-          </div>
-          <div class="review-filter-grid">
-            <label class="review-filter-field">
-              <span>Conteúdo</span>
-              <select
-                class="review-filter-select"
-                aria-label="Filtrar por conteúdo"
-                :value="selectedSubjectId"
-                @change="selectSubjectFilter"
-              >
-                <option value="">
-                  Todos os conteúdos ({{ allDeckCounts.pending }} pendentes /
-                  {{ allDeckCounts.total }} cartões)
-                </option>
-                <option
-                  v-for="subject in content.subjects"
-                  :key="subject.id"
-                  :value="subject.id"
+            <div class="review-deck-columns" aria-hidden="true">
+              <span>Baralho</span>
+              <span>Pendentes</span>
+              <span>Todos</span>
+            </div>
+            <button
+              class="review-deck-item review-deck-item--all"
+              :class="{
+                'review-deck-item--selected':
+                  !selectedSubjectId && !selectedTopicId,
+              }"
+              type="button"
+              :aria-pressed="!selectedSubjectId && !selectedTopicId"
+              @click="selectAllReviewDecks"
+            >
+              <span class="review-deck-name">Todos os conteúdos</span>
+              <span class="review-deck-count review-deck-count--pending">
+                {{ allDeckCounts.pending }}
+              </span>
+              <span class="review-deck-count">{{ allDeckCounts.total }}</span>
+            </button>
+            <div
+              v-for="subject in content.subjects"
+              :key="subject.id"
+              class="review-deck-group"
+            >
+              <div class="review-deck-group-row">
+                <button
+                  class="review-deck-item review-deck-item--subject"
+                  :class="{
+                    'review-deck-item--selected':
+                      selectedSubjectId === subject.id && !selectedTopicId,
+                  }"
+                  type="button"
+                  :aria-pressed="
+                    selectedSubjectId === subject.id && !selectedTopicId
+                  "
+                  @click="selectSubject(subject.id)"
                 >
-                  {{ subject.name }} ({{
-                    subjectDeckCounts[subject.id]?.pending ?? 0
-                  }}
-                  pendentes /
-                  {{ subjectDeckCounts[subject.id]?.total ?? 0 }} cartões)
-                </option>
-              </select>
-            </label>
-            <label class="review-filter-field">
-              <span>Tópico</span>
-              <select
-                class="review-filter-select"
-                aria-label="Filtrar por tópico"
-                :value="selectedTopicId"
-                :disabled="!selectedSubjectId"
-                @change="selectTopicFilter"
+                  <span class="review-deck-name">{{ subject.name }}</span>
+                  <span class="review-deck-count review-deck-count--pending">
+                    {{ subjectDeckCounts[subject.id]?.pending ?? 0 }}
+                  </span>
+                  <span class="review-deck-count">
+                    {{ subjectDeckCounts[subject.id]?.total ?? 0 }}
+                  </span>
+                </button>
+                <button
+                  class="review-deck-expand"
+                  type="button"
+                  :aria-label="
+                    expandedSubjectId === subject.id
+                      ? `Recolher tópicos de ${subject.name}`
+                      : `Mostrar tópicos de ${subject.name}`
+                  "
+                  :aria-expanded="expandedSubjectId === subject.id"
+                  @click="toggleSubjectTopics(subject.id)"
+                >
+                  <span class="material-symbols-rounded" aria-hidden="true">
+                    {{
+                      expandedSubjectId === subject.id
+                        ? "expand_less"
+                        : "expand_more"
+                    }}
+                  </span>
+                </button>
+              </div>
+              <div
+                v-if="expandedSubjectId === subject.id"
+                :id="`review-topics-${subject.id}`"
+                class="review-deck-topics"
               >
-                <option value="">
-                  {{
-                    selectedSubjectId
-                      ? "Todos os tópicos deste conteúdo"
-                      : "Selecione um conteúdo primeiro"
-                  }}
-                </option>
-                <option
-                  v-for="topic in topicsBySubject[selectedSubjectId] ?? []"
+                <button
+                  v-for="topic in topicsBySubject[subject.id] ?? []"
                   :key="topic.id"
-                  :value="topic.id"
+                  class="review-deck-item review-deck-item--topic"
+                  :class="{
+                    'review-deck-item--selected': selectedTopicId === topic.id,
+                  }"
+                  type="button"
+                  :aria-pressed="selectedTopicId === topic.id"
+                  @click="selectTopic(subject.id, topic.id)"
                 >
-                  {{ topic.name }} ({{
-                    topicDeckCounts[topic.id]?.pending ?? 0
-                  }}
-                  pendentes /
-                  {{ topicDeckCounts[topic.id]?.total ?? 0 }} cartões)
-                </option>
-              </select>
-            </label>
-          </div>
-          <p class="review-filter-summary">
-            <strong>{{ activeDeckCounts.pending }}</strong>
-            pendentes de
-            <strong>{{ activeDeckCounts.total }}</strong>
-            cartões neste filtro
-          </p>
-        </section>
+                  <span class="review-deck-name">{{ topic.name }}</span>
+                  <span class="review-deck-count review-deck-count--pending">
+                    {{ topicDeckCounts[topic.id]?.pending ?? 0 }}
+                  </span>
+                  <span class="review-deck-count">
+                    {{ topicDeckCounts[topic.id]?.total ?? 0 }}
+                  </span>
+                </button>
+              </div>
+            </div>
+          </section>
+        </div>
 
         <div class="review-session-column">
+          <button
+            ref="mobileDeckTrigger"
+            class="review-mobile-filter-trigger"
+            type="button"
+            aria-haspopup="dialog"
+            :aria-expanded="deckDialogOpen"
+            aria-controls="review-deck-panel"
+            @click="deckDialogOpen = true"
+          >
+            <span class="material-symbols-rounded" aria-hidden="true">
+              filter_list
+            </span>
+            <span class="review-mobile-filter-name">
+              {{ activeDeckLabel }}
+            </span>
+            <span class="review-mobile-filter-count">
+              {{ activeDeckCounts.pending }} pendentes
+            </span>
+          </button>
           <section
             v-if="currentItem"
             class="review-study-card"
@@ -617,73 +761,154 @@ onMounted(loadReview);
   gap: 18px;
 }
 
+.review-deck-layer {
+  display: contents;
+}
+
 .review-deck-panel {
   display: grid;
-  gap: 14px;
-  padding: 16px;
+  min-width: 0;
+  min-height: 0;
+  max-height: min(680px, calc(100vh - 180px));
+  align-content: start;
+  gap: 7px;
+  overflow-y: auto;
+  padding: 14px;
+  position: sticky;
+  top: 20px;
+}
+
+.review-deck-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
 }
 
 .review-deck-heading h2 {
   margin: 0;
   color: var(--color-ink);
-  font-size: 15px;
+  font-size: 16px;
 }
 
 .review-deck-heading p {
   margin: 4px 0 0;
   color: var(--color-muted);
-  font-size: 11px;
-}
-
-.review-filter-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px;
-}
-
-.review-filter-field {
-  display: grid;
-  min-width: 0;
-  gap: 6px;
-  color: var(--color-muted);
   font-size: 12px;
+}
+
+.review-deck-columns,
+.review-deck-item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 48px 36px;
+  align-items: center;
+  gap: 5px;
+}
+
+.review-deck-columns {
+  padding: 8px 8px 5px;
+  border-bottom: 1px solid var(--color-border);
+  color: var(--color-muted);
+  font-size: 10px;
   font-weight: 650;
 }
 
-.review-filter-select {
+.review-deck-columns span:not(:first-child),
+.review-deck-count {
+  text-align: right;
+}
+
+.review-deck-item {
   width: 100%;
   min-width: 0;
-  min-height: 42px;
-  padding: 8px 34px 8px 10px;
-  border: 1px solid var(--color-border);
-  border-radius: 9px;
-  background: #fff;
+  padding: 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
   color: var(--color-ink);
   cursor: pointer;
   font: inherit;
-  font-size: 13px;
-}
-
-.review-filter-select:focus-visible {
-  border-color: var(--color-primary);
-  outline: 2px solid var(--color-primary-soft);
-}
-
-.review-filter-select:disabled {
-  background: var(--color-surface-soft);
-  color: var(--color-muted);
-  cursor: not-allowed;
-}
-
-.review-filter-summary {
-  margin: 0;
-  color: var(--color-muted);
   font-size: 12px;
+  text-align: left;
 }
 
-.review-filter-summary strong {
-  color: var(--color-primary);
+.review-deck-item:hover,
+.review-deck-expand:hover {
+  background: var(--color-surface-soft);
+}
+
+.review-deck-item--selected,
+.review-deck-item--selected:hover {
+  background: var(--color-primary-soft);
+  color: var(--color-primary-dark);
   font-weight: 700;
+}
+
+.review-deck-item:focus-visible,
+.review-deck-expand:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 1px;
+}
+
+.review-deck-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.review-deck-item--topic {
+  padding-left: 22px;
+  color: var(--color-muted);
+}
+
+.review-deck-item--topic .review-deck-name::before {
+  margin-right: 6px;
+  color: var(--color-primary);
+  content: "-";
+}
+
+.review-deck-count {
+  color: var(--color-muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.review-deck-count--pending {
+  color: var(--color-primary-dark);
+  font-weight: 700;
+}
+
+.review-deck-group {
+  display: grid;
+  gap: 2px;
+}
+
+.review-deck-group-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 30px;
+  align-items: center;
+  gap: 2px;
+}
+
+.review-deck-expand {
+  display: grid;
+  width: 30px;
+  height: 34px;
+  place-items: center;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--color-muted);
+  cursor: pointer;
+}
+
+.review-deck-expand .material-symbols-rounded {
+  font-size: 20px;
+}
+
+.review-mobile-filter-trigger {
+  display: none;
 }
 
 .review-session-column {
@@ -831,19 +1056,71 @@ onMounted(loadReview);
     grid-template-columns: minmax(0, 1fr);
   }
 
-  .review-session-column {
-    order: -1;
+  .review-deck-layer {
+    display: none;
+  }
+
+  .review-deck-layer--open {
+    position: fixed;
+    z-index: 1000;
+    inset: 0;
+    display: grid;
+    align-items: center;
+    justify-items: center;
+    padding: 16px;
+    background: rgb(23 47 50 / 48%);
+  }
+
+  .review-deck-panel {
+    position: static;
+    width: min(100%, 460px);
+    max-height: calc(100dvh - 32px);
+    padding: 18px;
+  }
+
+  .review-mobile-filter-trigger {
+    display: flex;
+    width: 100%;
+    min-height: 46px;
+    align-items: center;
+    gap: 10px;
+    margin-bottom: 14px;
+    padding: 9px 12px;
+    border: 1px solid var(--color-border);
+    border-radius: 10px;
+    background: #fff;
+    color: var(--color-ink);
+    cursor: pointer;
+    font: inherit;
+    text-align: left;
+  }
+
+  .review-mobile-filter-trigger:focus-visible {
+    outline: 2px solid var(--color-primary);
+    outline-offset: 2px;
+  }
+
+  .review-mobile-filter-trigger > .material-symbols-rounded {
+    color: var(--color-primary);
+  }
+
+  .review-mobile-filter-name {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .review-mobile-filter-count {
+    flex: 0 0 auto;
+    margin-left: auto;
+    color: var(--color-muted);
+    font-size: 12px;
   }
 
   .review-study-card {
     max-width: none;
     margin: 0;
-  }
-}
-
-@media (max-width: 520px) {
-  .review-filter-grid {
-    grid-template-columns: minmax(0, 1fr);
   }
 }
 

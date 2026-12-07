@@ -276,29 +276,41 @@ describe("ReviewView", () => {
     });
     await flushPromises();
 
-    const subjectFilter = wrapper.get(
-      'select[aria-label="Filtrar por conteúdo"]',
-    );
-    const topicFilter = wrapper.get('select[aria-label="Filtrar por tópico"]');
-    expect(topicFilter.attributes("disabled")).toBeDefined();
+    const subjectButtons = wrapper.findAll(".review-deck-item--subject");
+    expect(subjectButtons).toHaveLength(2);
+    expect(wrapper.findAll(".review-deck-item--topic")).toHaveLength(0);
 
-    await subjectFilter.setValue("subject-1");
+    await subjectButtons[0]?.trigger("click");
     expect(wrapper.text()).toContain("0 / 2 revisados");
-    expect(topicFilter.attributes("disabled")).toBeUndefined();
+    const topicButtons = wrapper.findAll(".review-deck-item--topic");
+    expect(topicButtons).toHaveLength(2);
 
-    await topicFilter.setValue("topic-2");
+    await topicButtons[1]?.trigger("click");
     expect(wrapper.get(".review-study-heading .eyebrow").text()).toContain(
       "Índices",
     );
     expect(wrapper.text()).toContain("0 / 1 revisados");
 
-    await topicFilter.setValue("");
+    await subjectButtons[0]?.trigger("click");
     expect(wrapper.get(".review-study-heading .eyebrow").text()).toContain(
       "Normalização",
     );
     expect(wrapper.text()).toContain("0 / 2 revisados");
 
-    await subjectFilter.setValue("");
+    await wrapper.get(".review-deck-item--all").trigger("click");
     expect(wrapper.text()).toContain("0 / 3 revisados");
+
+    await wrapper.get(".review-mobile-filter-trigger").trigger("click");
+    await flushPromises();
+    expect(wrapper.find('[role="dialog"]').exists()).toBe(true);
+    expect(document.body.style.overflow).toBe("hidden");
+
+    await wrapper.get(".review-deck-expand").trigger("click");
+    expect(wrapper.findAll(".review-deck-item--topic")).toHaveLength(2);
+
+    await wrapper.get(".review-deck-close").trigger("click");
+    await flushPromises();
+    expect(wrapper.find('[role="dialog"]').exists()).toBe(false);
+    expect(document.body.style.overflow).toBe("");
   });
 });
