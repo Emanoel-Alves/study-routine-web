@@ -27,7 +27,7 @@
       </button>
     </div>
     <ActiveStudyTimer />
-    <RouterView />
+    <RouterView :key="activeContestId ?? 'no-contest'" />
   </div>
 </template>
 
@@ -35,6 +35,7 @@
 import { onMounted, onUnmounted } from "vue";
 import { RouterView } from "vue-router";
 import ActiveStudyTimer from "./components/ActiveStudyTimer.vue";
+import { activeContestId } from "./contest-state";
 import {
   canInstall,
   initializePwa,

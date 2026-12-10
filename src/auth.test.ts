@@ -7,6 +7,7 @@ import {
   requestApiStream,
   restoreSession,
 } from "./auth";
+import { activeContestId } from "./contest-state";
 
 function response(data: unknown, status = 200): Response {
   return {
@@ -86,6 +87,25 @@ describe("authentication", () => {
       credentials: "include",
     });
     expect(currentUser.value).toBeNull();
+  });
+
+  it("adds the selected contest to authenticated API requests", async () => {
+    const fetchMock = vi.fn(
+      async (input: RequestInfo | URL, init?: RequestInit) => {
+        void input;
+        void init;
+        return response({ data: "scoped" });
+      },
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    await login("student@example.com", "password");
+    activeContestId.value = "contest-42";
+
+    await requestApi("/api/content");
+
+    expect(
+      new Headers(fetchMock.mock.calls[1]?.[1]?.headers).get("x-contest-id"),
+    ).toBe("contest-42");
   });
 
   it("refreshes an expired access token and retries the original request", async () => {

@@ -19,7 +19,6 @@ import {
   deleteSubject,
   deleteTopic,
   getContent,
-  importStudyMatrix,
   isFlashcardSessionMaterial,
   isMindmapMaterial,
   parseFlashcardSession,
@@ -45,7 +44,6 @@ const content = ref<ContentSnapshot>({
 const contentLoaded = ref(false);
 const loading = ref(true);
 const saving = ref(false);
-const importingMatrix = ref(false);
 const pageError = ref("");
 const successMessage = ref("");
 const searchQuery = ref("");
@@ -535,38 +533,6 @@ async function submitTopic() {
   );
 }
 
-async function importMatrix() {
-  const confirmed = await requestConfirmation({
-    title: "Adicionar matriz de estudos?",
-    message:
-      "Adicionar à sua conta a matriz de 11 disciplinas e 109 tópicos, incluindo Back-End, Front-End, Ciência de Dados e Estatística, Língua Portuguesa e Legislação, com referência ao Edital UFC nº 01/2024? Itens com nomes já existentes não serão duplicados nem sobrescritos.",
-    confirmLabel: "Adicionar matriz",
-  });
-  if (!confirmed) {
-    return;
-  }
-  importingMatrix.value = true;
-  pageError.value = "";
-  successMessage.value = "";
-  try {
-    const result = await importStudyMatrix();
-    if (!(await loadContent())) return;
-    successMessage.value =
-      result.subjectsCreated === 0 &&
-      result.topicsCreated === 0 &&
-      result.materialsCreated === 0
-        ? "A matriz já estava cadastrada; nenhum item foi duplicado."
-        : `Matriz adicionada: ${result.subjectsCreated} disciplina(s), ${result.topicsCreated} tópico(s) e ${result.materialsCreated} referência(s).`;
-  } catch (error) {
-    pageError.value =
-      error instanceof Error
-        ? error.message
-        : "Não foi possível importar a matriz de estudos.";
-  } finally {
-    importingMatrix.value = false;
-  }
-}
-
 async function saveTopicNotes() {
   const topic = selectedTopic.value;
   if (!topic) return;
@@ -719,6 +685,7 @@ function openTopicResult(topic: Topic) {
         <RouterLink to="/review">Revisão</RouterLink>
         <RouterLink to="/planning">Planejamento</RouterLink>
         <RouterLink to="/questions">Questões</RouterLink>
+        <RouterLink to="/contests">Concursos</RouterLink>
       </nav>
       <div class="account-menu">
         <span class="topbar-note">{{ currentUser?.email }}</span>
@@ -742,16 +709,6 @@ function openTopicResult(topic: Topic) {
           </p>
         </div>
         <div class="action-row content-heading-actions">
-          <button
-            class="secondary-button"
-            type="button"
-            :disabled="importingMatrix || saving"
-            @click="importMatrix"
-          >
-            {{
-              importingMatrix ? "Importando matriz..." : "Importar matriz UFC"
-            }}
-          </button>
           <button
             class="primary-button"
             type="button"

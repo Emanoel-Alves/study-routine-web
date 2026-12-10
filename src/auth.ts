@@ -1,4 +1,5 @@
 import { ref } from "vue";
+import { activeContestId, resetActiveContest } from "./contest-state";
 import { resetStudyTimer } from "./study-timer";
 
 export interface AuthenticatedUser {
@@ -48,6 +49,7 @@ async function authenticate(
 
   const result = (await response.json()) as AuthResponse;
   accessToken.value = result.accessToken;
+  resetActiveContest();
   currentUser.value = result.user;
   hasPersistentSession = true;
 }
@@ -68,6 +70,7 @@ export async function logout(): Promise<void> {
   const shouldEndServerSession = hasPersistentSession;
   hasPersistentSession = false;
   accessToken.value = null;
+  resetActiveContest();
   currentUser.value = null;
   resetStudyTimer();
 
@@ -139,6 +142,9 @@ async function sendApiRequest(
     if (accessToken.value) {
       headers.set("authorization", `Bearer ${accessToken.value}`);
     }
+    if (activeContestId.value) {
+      headers.set("x-contest-id", activeContestId.value);
+    }
     if (init.body !== undefined && !headers.has("content-type")) {
       headers.set("content-type", "application/json");
     }
@@ -167,6 +173,7 @@ async function refreshSessionFromCookie(): Promise<boolean> {
       });
       if (response.status === 401) {
         accessToken.value = null;
+        resetActiveContest();
         currentUser.value = null;
         hasPersistentSession = false;
         return false;
@@ -175,11 +182,13 @@ async function refreshSessionFromCookie(): Promise<boolean> {
 
       const result = (await response.json()) as AuthResponse;
       accessToken.value = result.accessToken;
+      resetActiveContest();
       currentUser.value = result.user;
       hasPersistentSession = true;
       return true;
     } catch (error) {
       accessToken.value = null;
+      resetActiveContest();
       currentUser.value = null;
       hasPersistentSession = false;
       console.error("Não foi possível restaurar a sessão.", error);

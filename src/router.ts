@@ -1,6 +1,7 @@
 import { createRouter, createWebHashHistory } from "vue-router";
 import { currentUser, restoreSession } from "./auth";
 import ContentView from "./views/ContentView.vue";
+import ContestManagementView from "./views/ContestManagementView.vue";
 import LoginView from "./views/LoginView.vue";
 import NotFoundView from "./views/NotFoundView.vue";
 import OverviewView from "./views/OverviewView.vue";
@@ -39,6 +40,12 @@ const router = createRouter({
       path: "/questions",
       name: "questions",
       component: QuestionsView,
+      meta: { requiresAuth: true },
+    },
+    {
+      path: "/contests",
+      name: "contests",
+      component: ContestManagementView,
       meta: { requiresAuth: true },
     },
     { path: "/login", name: "login", component: LoginView },

@@ -22,6 +22,21 @@ O Vite inicia em `http://localhost:5173`. Configure `VITE_API_URL` no `.env` par
 
 O cadastro é privado e exige o código de convite configurado na API. Tokens de acesso duram uma hora e ficam somente na memória da página. A API mantém a sessão por até 30 dias em um cookie `HttpOnly`, `Secure` em produção, e emite um novo token de acesso ao recarregar; nenhum token ou dado pessoal de autenticação é salvo em `localStorage`. O navegador precisa aceitar cookies entre sites para manter a sessão no GitHub Pages e no Render.
 
+## Concursos
+
+Na página **Concursos**, crie, selecione, renomeie e exclua áreas de estudo e
+defina o prazo de inscrição e a data da prova. A conta precisa manter pelo
+menos um concurso. Conteúdo, planejamento, revisões e questões são separados
+por concurso; os dados existentes permanecem em **UFC — Pré-edital**.
+
+Você também pode copiar disciplinas, tópicos e materiais de outro concurso sem
+alterar a origem nem duplicar itens existentes. Para uma matriz própria, cole a
+grade do edital, gere uma prévia com a IA configurada no worker local e revise-a
+antes de importar. A geração usa Ollama local ou Gemini, conforme a configuração
+do worker; se Gemini estiver configurado, o texto enviado poderá ser processado
+pelo serviço do Google. A matriz UFC pré-cadastrada também está disponível nessa
+página. Questões e tentativas seguem separadas por concurso e privadas por conta.
+
 ## Conteúdo de estudo
 
 Na página **Conteúdo**, você pode criar e editar disciplinas, arquivá-las e reativá-las, organizar tópicos por disciplina e salvar anotações gerais ou específicas. O estado do tópico aparece nessa lista, mas é atualizado pelo fluxo do Planejamento; o botão de reset no tópico permite voltar para **Não iniciado** e limpar o lembrete de revisão. Adicione materiais à disciplina ou diretamente ao tópico selecionado. Videoaulas aparecem em uma lista própria com miniaturas do YouTube (ou URL de miniatura informada), descrição e professor; leis e normas ficam separadas e usam o brasão da República como miniatura. Esse brasão é um recurso local da interface, obtido do [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Coat_of_arms_of_Brazil.svg), onde está identificado como domínio público no Brasil. Os demais links e referências aparecem junto ao tópico e na lista de materiais. Remoções pedem confirmação e informam que dados associados também serão removidos.
@@ -82,7 +97,7 @@ O site do Pages é público, mesmo quando o código-fonte estiver em um reposit�
 
 ## Planejamento
 
-Na página **Planejamento**, crie perfis nomeados para diferentes objetivos, como concursos, e escolha no seletor qual seguir. Cada perfil mantém seus próprios dias, tempo disponível, data-alvo e ajustes manuais da semana; o perfil anterior continua salvo e pode ser reativado. Conteúdos, estados dos tópicos, progresso e histórico de sessões são compartilhados entre os perfis. Cada novo perfil começa com a disponibilidade padrão. O plano semanal distribui tópicos pendentes, indica o que não coube na capacidade e permite ajustes manuais. Ao iniciar o cronômetro, o tópico passa para **Em andamento**; ao finalizar, esse estado é mantido e a sessão conserva os segundos medidos. Use **Concluir tópico** quando terminar o conteúdo: ele passa para **Estudado**, continua visível no mesmo dia do planejamento sem consumir a capacidade futura e conta no progresso da disciplina. As bordas laterais dos tópicos indicam o estado: cinza para não iniciado, azul para em andamento, verde para estudado e amarelo para revisão pendente. Sete dias depois, passa automaticamente para **Revisão pendente**; ao registrar a revisão, volta para **Estudado** e recebe um novo lembrete em sete dias. Sessões manuais continuam registradas em minutos. Se o envio do cronômetro falhar, ele fica pausado para tentar novamente.
+Na página **Planejamento**, crie perfis nomeados dentro do concurso ativo e escolha no seletor qual seguir. Cada perfil mantém seus próprios dias, tempo disponível, data-alvo, ajustes manuais e sessões; o perfil anterior continua salvo e pode ser reativado. Conteúdos, estados dos tópicos e progresso são compartilhados entre perfis do mesmo concurso, mas não entre concursos. Cada novo perfil começa com a disponibilidade padrão. O plano semanal distribui tópicos pendentes, indica o que não coube na capacidade e permite ajustes manuais. Ao iniciar o cronômetro, o tópico passa para **Em andamento**; ao finalizar, esse estado é mantido e a sessão conserva os segundos medidos. Use **Concluir tópico** quando terminar o conteúdo: ele passa para **Estudado**, continua visível no mesmo dia do planejamento sem consumir a capacidade futura e conta no progresso da disciplina. As bordas laterais dos tópicos indicam o estado: cinza para não iniciado, azul para em andamento, verde para estudado e amarelo para revisão pendente. Sete dias depois, passa automaticamente para **Revisão pendente**; ao registrar a revisão, volta para **Estudado** e recebe um novo lembrete em sete dias. Sessões manuais continuam registradas em minutos. Se o envio do cronômetro falhar, ele fica pausado para tentar novamente.
 
 A visão geral apresenta um resumo do plano da semana atual, o progresso geral e as revisões pendentes. O MVP usa planejamento semanal (não uma grade mensal); a semana completa e seus ajustes ficam na página **Planejamento**.
 

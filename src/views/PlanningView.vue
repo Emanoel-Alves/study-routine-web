@@ -873,6 +873,7 @@ function handleStudySessionUpdated(): void {
         <RouterLink to="/review">Revisão</RouterLink>
         <RouterLink to="/planning">Planejamento</RouterLink>
         <RouterLink to="/questions">Questões</RouterLink>
+        <RouterLink to="/contests">Concursos</RouterLink>
       </nav>
       <div class="account-menu">
         <span class="topbar-note">{{ currentUser?.email }}</span>
