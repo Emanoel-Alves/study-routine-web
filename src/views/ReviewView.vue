@@ -27,6 +27,13 @@ import {
 } from "../content";
 import { generateTopicFlashcards, indexTopicMaterials } from "../ai";
 import FlashcardCard from "../components/FlashcardCard.vue";
+import { getQuestions, type StudyQuestion } from "../questions";
+import {
+  analyzeTopicReview,
+  reinforcementMaxIntervalSeconds,
+  reinforcementQuestionSampleSize,
+  type TopicReviewAnalysis,
+} from "../review-analysis";
 import {
   createReviewFlashcards,
   isReviewDue,
@@ -56,10 +63,12 @@ const content = ref<ContentSnapshot>({
   topics: [],
   materials: [],
 });
+const questions = ref<StudyQuestion[]>([]);
 const loading = ref(true);
 const generating = ref(false);
 const saving = ref(false);
 const errorMessage = ref("");
+const questionAnalysisError = ref("");
 const statusMessage = ref("");
 const reviewedCount = ref(0);
 const sessionTotal = ref(0);
@@ -112,6 +121,35 @@ const nextScheduledReview = computed(
         first.card.dueAt.localeCompare(second.card.dueAt),
       )
       .at(0) ?? null,
+);
+const topicReviewAnalysis = computed<Record<string, TopicReviewAnalysis>>(() => {
+  const analysis: Record<string, TopicReviewAnalysis> = {};
+  for (const topic of content.value.topics) {
+    analysis[topic.id] = analyzeTopicReview(
+      questions.value.filter((question) => question.topicId === topic.id),
+      reviewCards.value
+        .filter((item) => item.topic.id === topic.id)
+        .map((item) => item.card),
+    );
+  }
+  return analysis;
+});
+const currentTopicId = computed(
+  () => selectedTopicId.value || currentItem.value?.topic.id || "",
+);
+const currentTopicAnalysis = computed(
+  () => topicReviewAnalysis.value[currentTopicId.value] ?? null,
+);
+const showCurrentTopicAnalysis = computed(
+  () =>
+    currentTopicAnalysis.value !== null &&
+    (currentTopicAnalysis.value.answeredQuestions > 0 ||
+      currentTopicAnalysis.value.totalRatings > 0),
+);
+const currentReviewScheduleOptions = computed(() =>
+  currentTopicAnalysis.value?.needsReinforcement
+    ? { maxIntervalSeconds: reinforcementMaxIntervalSeconds }
+    : {},
 );
 const topicsBySubject = computed(() =>
   Object.fromEntries(
@@ -293,6 +331,17 @@ async function updateTopicScheduleIfCaughtUp(topicId: string): Promise<void> {
   );
 }
 
+function previewCurrentInterval(rating: ReviewRating): string {
+  const item = currentItem.value;
+  if (!item) return "";
+  return previewReviewInterval(
+    item.card,
+    rating,
+    new Date(),
+    currentReviewScheduleOptions.value,
+  );
+}
+
 async function rateCurrentCard(rating: ReviewRating): Promise<void> {
   const item = currentItem.value;
   if (!item || saving.value) return;
@@ -300,7 +349,12 @@ async function rateCurrentCard(rating: ReviewRating): Promise<void> {
   saving.value = true;
   errorMessage.value = "";
   statusMessage.value = "";
-  const updatedCard = scheduleReview(item.card, rating);
+  const updatedCard = scheduleReview(
+    item.card,
+    rating,
+    new Date(),
+    currentReviewScheduleOptions.value,
+  );
   const deck = parseReviewDeck(item.material.text);
   if (!deck) {
     errorMessage.value =
@@ -391,8 +445,22 @@ async function generateTopicDeck(topic: Topic): Promise<void> {
 async function loadReview(): Promise<void> {
   loading.value = true;
   errorMessage.value = "";
+  questionAnalysisError.value = "";
   try {
-    content.value = await getContent();
+    const [contentResult, questionsResult] = await Promise.allSettled([
+      getContent(),
+      getQuestions(),
+    ]);
+    if (contentResult.status === "rejected") throw contentResult.reason;
+    content.value = contentResult.value;
+    if (questionsResult.status === "fulfilled") {
+      questions.value = questionsResult.value;
+    } else {
+      questionAnalysisError.value =
+        questionsResult.reason instanceof Error
+          ? questionsResult.reason.message
+          : "Não foi possível carregar o desempenho das questões.";
+    }
     if (requestedTopicId.value) {
       if (!selectedTopic.value) {
         throw new Error("O tópico desta revisão não foi encontrado.");
@@ -509,6 +577,14 @@ onBeforeUnmount(() => {
         role="alert"
       >
         {{ errorMessage }}
+      </p>
+      <p
+        v-if="questionAnalysisError"
+        class="content-alert content-alert--warning"
+        role="status"
+      >
+        Não foi possível combinar a revisão com as questões:
+        {{ questionAnalysisError }} A sessão de flashcards continua disponível.
       </p>
       <p
         v-if="statusMessage"
@@ -684,6 +760,86 @@ onBeforeUnmount(() => {
               {{ activePendingCount }} pendentes
             </span>
           </button>
+          <aside
+            v-if="showCurrentTopicAnalysis"
+            class="review-topic-analysis"
+            :class="{
+              'review-topic-analysis--reinforcement':
+                currentTopicAnalysis?.needsReinforcement,
+            }"
+            aria-live="polite"
+          >
+            <strong>
+              {{
+                currentTopicAnalysis?.needsReinforcement
+                  ? "Dificuldade confirmada neste tópico"
+                  : currentTopicAnalysis?.questionDifficulty
+                    ? "Atenção ao desempenho neste tópico"
+                    : currentTopicAnalysis?.reviewDifficulty
+                      ? "Flashcards sinalizados como difíceis"
+                      : currentTopicAnalysis?.combinedAnalysisAvailable
+                        ? "Sem dificuldade combinada identificada"
+                        : "Análise combinada inconclusiva"
+              }}
+            </strong>
+            <p v-if="currentTopicAnalysis?.answeredQuestions">
+              Questões: {{ currentTopicAnalysis.accuracy }}% de acerto (certas:
+              {{ currentTopicAnalysis.correctAnswers }}; erradas:
+              {{
+                currentTopicAnalysis.answeredQuestions -
+                currentTopicAnalysis.correctAnswers
+              }}
+              de {{ currentTopicAnalysis.answeredQuestions }}).
+            </p>
+            <p v-else>Nenhuma questão respondida neste tópico ainda.</p>
+            <p>
+              Flashcards desde esta atualização:
+              {{ currentTopicAnalysis?.againAndHardRatings }} marcações como
+              “De novo” ou “Difícil” e
+              {{ currentTopicAnalysis?.goodAndEasyRatings }} como “Bom” ou “Fácil”.
+            </p>
+            <p v-if="currentTopicAnalysis?.needsReinforcement">
+              Nas próximas avaliações, os intervalos deste tópico serão limitados
+              a 1 dia para reforçar o conteúdo.
+            </p>
+            <p v-else-if="currentTopicAnalysis?.questionDifficulty">
+              As questões mostram baixo acerto, mas as marcações de dificuldade
+              nos flashcards ainda não predominam. A prioridade aumenta quando
+              os dois sinais apontam dificuldade.
+            </p>
+            <p v-else-if="currentTopicAnalysis?.reviewDifficulty">
+              <template
+                v-if="!currentTopicAnalysis.questionSampleSufficient"
+              >
+                Faltam
+                {{
+                  reinforcementQuestionSampleSize -
+                  currentTopicAnalysis.answeredQuestions
+                }}
+                questões respondidas para comparar os dois sinais.
+              </template>
+              <template v-else>
+                As questões ainda não mostram baixo acerto suficiente para
+                confirmar dificuldade combinada.
+              </template>
+            </p>
+            <p v-else-if="!currentTopicAnalysis?.combinedAnalysisAvailable">
+              Para combinar os sinais, responda pelo menos
+              {{ reinforcementQuestionSampleSize }} questões e avalie
+              flashcards. Os contadores atuais: {{
+                currentTopicAnalysis?.answeredQuestions
+              }}/{{ reinforcementQuestionSampleSize }} questões e
+              {{ currentTopicAnalysis?.totalRatings }} ratings registrados.
+            </p>
+            <p v-else>
+              Com os dados atuais, questões e ratings não indicam dificuldade ao
+              mesmo tempo.
+            </p>
+            <p class="review-topic-analysis-note">
+              Ratings anteriores a esta atualização não foram armazenados e não
+              podem ser recuperados; a contagem começa nas próximas avaliações.
+            </p>
+          </aside>
           <section
             v-if="currentItem"
             class="review-study-card"
@@ -739,9 +895,7 @@ onBeforeUnmount(() => {
                 :disabled="saving"
                 @click="rateCurrentCard(rating.value)"
               >
-                <small>
-                  {{ previewReviewInterval(currentItem.card, rating.value) }}
-                </small>
+                <small>{{ previewCurrentInterval(rating.value) }}</small>
                 <strong>{{ rating.label }}</strong>
               </button>
             </div>
@@ -961,6 +1115,38 @@ onBeforeUnmount(() => {
 
 .review-session-column {
   min-width: 0;
+}
+
+.review-topic-analysis {
+  display: grid;
+  gap: 5px;
+  max-width: 860px;
+  margin: 0 auto 16px;
+  padding: 14px 18px;
+  border: 1px solid var(--color-border);
+  border-radius: 12px;
+  background: #f7f9f8;
+  color: var(--color-ink);
+  font-size: 13px;
+}
+
+.review-topic-analysis strong {
+  font-size: 14px;
+}
+
+.review-topic-analysis p {
+  margin: 0;
+  color: var(--color-muted);
+}
+
+.review-topic-analysis .review-topic-analysis-note {
+  margin-top: 3px;
+  font-size: 11px;
+}
+
+.review-topic-analysis--reinforcement {
+  border-color: #efdfb9;
+  background: #fff9e9;
 }
 
 .review-study-card {

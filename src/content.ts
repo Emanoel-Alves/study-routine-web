@@ -46,12 +46,20 @@ export interface Flashcard {
   answer: string;
 }
 
+export interface ReviewRatingCounts {
+  again: number;
+  hard: number;
+  good: number;
+  easy: number;
+}
+
 export interface ReviewFlashcard extends Flashcard {
   repetitions: number;
   intervalSeconds: number;
   easeFactor: number;
   dueAt: string;
   lastReviewedAt: string | null;
+  ratingCounts: ReviewRatingCounts;
 }
 
 const flashcardSessionPrefix = "study-routine-flashcards:v1\n";
@@ -156,7 +164,9 @@ export function parseReviewDeck(value: string): ReviewFlashcard[] | null {
         Number.isNaN(Date.parse(card.dueAt)) ||
         (card.lastReviewedAt !== null &&
           (typeof card.lastReviewedAt !== "string" ||
-            Number.isNaN(Date.parse(card.lastReviewedAt))))
+            Number.isNaN(Date.parse(card.lastReviewedAt)))) ||
+        (card.ratingCounts !== undefined &&
+          !isReviewRatingCounts(card.ratingCounts))
       ) {
         return null;
       }
@@ -169,6 +179,10 @@ export function parseReviewDeck(value: string): ReviewFlashcard[] | null {
         easeFactor: card.easeFactor,
         dueAt: card.dueAt,
         lastReviewedAt: card.lastReviewedAt,
+        ratingCounts:
+          card.ratingCounts === undefined
+            ? { again: 0, hard: 0, good: 0, easy: 0 }
+            : card.ratingCounts,
       });
     }
     return cards;
@@ -196,6 +210,16 @@ export function isMindmapMaterial(
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isReviewRatingCounts(value: unknown): value is ReviewRatingCounts {
+  if (!isRecord(value)) return false;
+  return (["again", "hard", "good", "easy"] as const).every((rating) => {
+    const count = value[rating];
+    return (
+      typeof count === "number" && Number.isInteger(count) && count >= 0
+    );
+  });
 }
 
 export interface ContentSnapshot {

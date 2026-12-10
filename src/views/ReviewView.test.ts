@@ -12,6 +12,7 @@ import {
   type Material,
   type ReviewFlashcard,
 } from "../content";
+import { getQuestions, type StudyQuestion } from "../questions";
 import { generateTopicFlashcards, indexTopicMaterials } from "../ai";
 import ReviewView from "./ReviewView.vue";
 
@@ -36,6 +37,10 @@ vi.mock("../auth", () => ({
 vi.mock("../ai", () => ({
   generateTopicFlashcards: vi.fn(),
   indexTopicMaterials: vi.fn(),
+}));
+
+vi.mock("../questions", () => ({
+  getQuestions: vi.fn(),
 }));
 
 vi.mock("../content", async (importOriginal) => {
@@ -93,6 +98,7 @@ function reviewMaterial(
     easeFactor: 2.5,
     dueAt,
     lastReviewedAt: stage === "new" ? null : "2000-01-01T12:00:00.000Z",
+    ratingCounts: { again: 0, hard: 0, good: 0, easy: 0 },
   };
   return {
     id,
@@ -104,6 +110,41 @@ function reviewMaterial(
     text: serializeReviewDeck([card]),
     professor: "",
     thumbnailUrl: "",
+  };
+}
+
+function answeredQuestion(
+  id: string,
+  isCorrect: boolean,
+): StudyQuestion {
+  return {
+    id,
+    subjectId: "subject-1",
+    topicId: "topic-1",
+    statement: `Questão ${id}`,
+    options: ["A", "B"],
+    correctOption: 0,
+    explanation: "",
+    source: {
+      name: "",
+      url: "",
+      exam: "",
+      board: "",
+      role: "",
+      year: null,
+      number: "",
+    },
+    status: "active",
+    statusNote: "",
+    attempts: [
+      {
+        selectedOption: isCorrect ? 0 : 1,
+        isCorrect,
+        attemptedAt: "2026-12-06T12:00:00.000Z",
+      },
+    ],
+    createdAt: "",
+    updatedAt: "",
   };
 }
 
@@ -130,6 +171,7 @@ describe("ReviewView", () => {
       materials: [...snapshot.materials],
       topics: [...snapshot.topics],
     }));
+    vi.mocked(getQuestions).mockResolvedValue([]);
     vi.mocked(indexTopicMaterials).mockResolvedValue({
       indexedChunks: 2,
       skippedMaterials: 0,
@@ -233,6 +275,87 @@ describe("ReviewView", () => {
 
     expect(generateTopicFlashcards).not.toHaveBeenCalled();
     expect(wrapper.text()).toContain("Anexe um material com texto ou link");
+  });
+
+  it("combines question errors and difficult ratings to schedule reinforcement", async () => {
+    routeState.query.topicId = undefined;
+    const deck = reviewMaterial(
+      "normalization-deck",
+      "subject-1",
+      "topic-1",
+      "Cartão de normalização",
+    );
+    const cards = parseReviewDeck(deck.text);
+    expect(cards).toHaveLength(1);
+    if (!cards?.[0]) return;
+    cards[0].ratingCounts.hard = 1;
+    deck.text = serializeReviewDeck(cards);
+    snapshot.materials = [deck];
+    vi.mocked(getQuestions).mockResolvedValue([
+      answeredQuestion("question-1", false),
+      answeredQuestion("question-2", false),
+      answeredQuestion("question-3", true),
+    ]);
+
+    const wrapper = mount(ReviewView, {
+      global: {
+        stubs: { RouterLink: { template: "<a><slot /></a>" } },
+      },
+    });
+    await flushPromises();
+
+    expect(wrapper.text()).toContain("Dificuldade confirmada neste tópico");
+    expect(wrapper.text()).toContain(
+      "Questões: 33% de acerto (certas: 1; erradas: 2 de 3).",
+    );
+
+    await wrapper.get(".flashcard-card").trigger("click");
+    const easyRating = wrapper.findAll(".review-rating-button")[3];
+    expect(easyRating?.text()).toContain("1 dia");
+    await easyRating?.trigger("click");
+    await flushPromises();
+
+    const savedDeck = parseReviewDeck(
+      vi.mocked(updateMaterial).mock.calls[0]?.[1].text ?? "",
+    );
+    expect(savedDeck?.[0]?.intervalSeconds).toBe(24 * 60 * 60);
+    expect(savedDeck?.[0]?.ratingCounts).toEqual({
+      again: 0,
+      hard: 1,
+      good: 0,
+      easy: 1,
+    });
+  });
+
+  it("explains when one incorrect question is not enough for combined analysis", async () => {
+    routeState.query.topicId = undefined;
+    snapshot.materials = [
+      reviewMaterial(
+        "normalization-deck",
+        "subject-1",
+        "topic-1",
+        "Cartão de normalização",
+      ),
+    ];
+    vi.mocked(getQuestions).mockResolvedValue([
+      answeredQuestion("question-1", false),
+    ]);
+
+    const wrapper = mount(ReviewView, {
+      global: {
+        stubs: { RouterLink: { template: "<a><slot /></a>" } },
+      },
+    });
+    await flushPromises();
+
+    expect(wrapper.text()).toContain("Análise combinada inconclusiva");
+    expect(wrapper.text()).toContain(
+      "Para combinar os sinais, responda pelo menos 3 questões e avalie flashcards.",
+    );
+    expect(wrapper.text()).toContain("1/3 questões e 0 ratings registrados.");
+    expect(wrapper.text()).toContain(
+      "Ratings anteriores a esta atualização não foram armazenados",
+    );
   });
 
   it("filters cards by subject and then by its selected topic", async () => {

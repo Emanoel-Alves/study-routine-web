@@ -17,6 +17,8 @@ import { requestConfirmation } from "../confirm-dialog";
 import {
   getContent,
   isMindmapMaterial,
+  isReviewDeckMaterial,
+  parseReviewDeck,
   type ContentSnapshot,
   type Material,
   type Topic,
@@ -380,6 +382,7 @@ function materialsForTopic(topicId: string): Material[] {
 }
 
 function materialTypeLabel(material: Material): string {
+  if (isReviewDeckMaterial(material)) return "Revisão espaçada";
   if (isMindmapMaterial(material)) return "Mapa mental";
   const labels: Record<Material["type"], string> = {
     video: "Videoaula",
@@ -391,6 +394,11 @@ function materialTypeLabel(material: Material): string {
     other: "Outro",
   };
   return labels[material.type];
+}
+
+function reviewCardSummary(material: Material): string {
+  const count = parseReviewDeck(material.text)?.length ?? 0;
+  return `${count} ${count === 1 ? "cartão" : "cartões"} para revisar`;
 }
 
 function hasActiveQuestions(topicId: string): boolean {
@@ -1855,7 +1863,22 @@ function handleStudySessionUpdated(): void {
                           <small v-if="material.professor">
                             Professor: {{ material.professor }}
                           </small>
-                          <details v-if="isMindmapMaterial(material)">
+                          <template v-if="isReviewDeckMaterial(material)">
+                            <small>{{ reviewCardSummary(material) }}</small>
+                            <RouterLink
+                              v-if="material.topicId"
+                              class="planned-review-link"
+                              :to="{
+                                name: 'review',
+                                query: { topicId: material.topicId },
+                              }"
+                            >
+                              Abrir revisão
+                            </RouterLink>
+                          </template>
+                          <details
+                            v-else-if="isMindmapMaterial(material)"
+                          >
                             <summary>Visualizar mapa mental</summary>
                             <MermaidPreview
                               :code="material.text"

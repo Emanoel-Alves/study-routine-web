@@ -3,9 +3,17 @@ import { createMemoryHistory, createRouter, RouterView } from "vue-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Fragment, defineComponent, h } from "vue";
 import { currentUser, logout } from "../auth";
+import { serializeReviewDeck } from "../content";
 import { activeStudyTimer, resetStudyTimer } from "../study-timer";
 import ActiveStudyTimer from "../components/ActiveStudyTimer.vue";
 import PlanningView from "./PlanningView.vue";
+
+vi.mock("mermaid", () => ({
+  default: {
+    initialize: vi.fn(),
+    run: vi.fn().mockResolvedValue(undefined),
+  },
+}));
 
 HTMLElement.prototype.hasPointerCapture ??= () => false;
 HTMLElement.prototype.releasePointerCapture ??= () => {};
@@ -26,6 +34,11 @@ async function mountPlanningView() {
       {
         path: "/questions",
         name: "questions",
+        component: { render: () => null },
+      },
+      {
+        path: "/review",
+        name: "review",
         component: { render: () => null },
       },
       { path: "/:pathMatch(.*)*", component: { render: () => null } },
@@ -258,6 +271,40 @@ describe("PlanningView timer", () => {
                 professor: "",
                 thumbnailUrl: "",
               },
+              {
+                id: "review-deck-1",
+                subjectId: "subject-1",
+                topicId: "topic-1",
+                title: "Revisão espaçada: Modelagem relacional",
+                type: "document",
+                url: "",
+                text: serializeReviewDeck([
+                  {
+                    id: "card-1",
+                    question: "O que é uma relação?",
+                    answer: "Uma tabela.",
+                    repetitions: 0,
+                    intervalSeconds: 0,
+                    easeFactor: 2.5,
+                    dueAt: "2026-12-10T12:00:00.000Z",
+                    lastReviewedAt: null,
+                    ratingCounts: { again: 0, hard: 0, good: 0, easy: 0 },
+                  },
+                ]),
+                professor: "",
+                thumbnailUrl: "",
+              },
+              {
+                id: "mindmap-1",
+                subjectId: "subject-1",
+                topicId: "topic-1",
+                title: "Mapa mental: Modelagem relacional",
+                type: "document",
+                url: "",
+                text: "mindmap\n  root((Modelagem))",
+                professor: "",
+                thumbnailUrl: "",
+              },
             ],
           });
         }
@@ -364,11 +411,23 @@ describe("PlanningView timer", () => {
 
     const topicMaterials = wrapper.get(".planned-topic-materials");
     expect((topicMaterials.element as HTMLDetailsElement).open).toBe(false);
-    expect(topicMaterials.text()).toContain("Materiais (3)");
+    expect(topicMaterials.text()).toContain("Materiais (5)");
     await topicMaterials.get("summary").trigger("click");
     expect(topicMaterials.text()).toContain("Aula de modelagem");
     expect(topicMaterials.text()).toContain("Prof. Dados");
     expect(topicMaterials.text()).toContain("Resumo em PDF");
+    expect(topicMaterials.text()).toContain(
+      "Revisão espaçada: Modelagem relacional",
+    );
+    expect(topicMaterials.text()).toContain("1 cartão para revisar");
+    expect(topicMaterials.text()).not.toContain("study-routine-review:v1");
+    expect(topicMaterials.get(".planned-review-link").attributes("href")).toBe(
+      "/review?topicId=topic-1",
+    );
+    expect(topicMaterials.text()).toContain(
+      "Mapa mental: Modelagem relacional",
+    );
+    expect(topicMaterials.text()).toContain("Visualizar mapa mental");
     expect(topicMaterials.get(".material-preview--document").text()).toBe(
       "description",
     );

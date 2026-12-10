@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import MermaidPreview from "../components/MermaidPreview.vue";
 import TopicAiPanel from "../components/TopicAiPanel.vue";
 import { currentUser, logout } from "../auth";
-import { serializeFlashcardSession } from "../content";
+import { serializeFlashcardSession, serializeReviewDeck } from "../content";
 import ContentView from "./ContentView.vue";
 
 vi.mock("mermaid", () => ({
@@ -345,6 +345,29 @@ describe("ContentView", () => {
               professor: "",
               thumbnailUrl: "",
             },
+            {
+              id: "review-deck-1",
+              subjectId: "subject-1",
+              topicId: "topic-1",
+              title: "Revisão espaçada: Direitos fundamentais",
+              type: "document",
+              url: "",
+              text: serializeReviewDeck([
+                {
+                  id: "card-1",
+                  question: "O que são direitos fundamentais?",
+                  answer: "Direitos básicos.",
+                  repetitions: 0,
+                  intervalSeconds: 0,
+                  easeFactor: 2.5,
+                  dueAt: "2026-12-10T12:00:00.000Z",
+                  lastReviewedAt: null,
+                  ratingCounts: { again: 0, hard: 0, good: 0, easy: 0 },
+                },
+              ]),
+              professor: "",
+              thumbnailUrl: "",
+            },
           ],
         }),
       ),
@@ -354,7 +377,7 @@ describe("ContentView", () => {
     const topicMaterials = wrapper.get(".topic-linked-materials");
     expect((topicMaterials.element as HTMLDetailsElement).open).toBe(false);
     expect(topicMaterials.get("summary").text()).toContain(
-      "Materiais do tópico (3)",
+      "Materiais do tópico (4)",
     );
     await topicMaterials.get("summary").trigger("click");
     expect(topicMaterials.text()).toContain("Aula de direitos fundamentais");
@@ -363,6 +386,10 @@ describe("ContentView", () => {
     expect(topicMaterials.text()).toContain(
       "Artigo sobre direitos fundamentais",
     );
+    expect(topicMaterials.text()).toContain(
+      "Revisão espaçada: Direitos fundamentais",
+    );
+    expect(topicMaterials.text()).not.toContain("study-routine-review:v1");
     expect(topicMaterials.get(".material-preview--document").text()).toBe(
       "description",
     );

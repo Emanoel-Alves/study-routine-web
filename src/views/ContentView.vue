@@ -21,6 +21,7 @@ import {
   getContent,
   isFlashcardSessionMaterial,
   isMindmapMaterial,
+  isReviewDeckMaterial,
   parseFlashcardSession,
   updateMaterial,
   updateSubject,
@@ -159,7 +160,8 @@ const visibleSubjects = computed(() => {
           (material) =>
             material.subjectId === subject.id &&
             (matchesSearch(material.title) ||
-              matchesSearch(material.text) ||
+              (!isReviewDeckMaterial(material) &&
+                matchesSearch(material.text)) ||
               matchesSearch(material.professor ?? "")),
         )
       );
@@ -228,7 +230,8 @@ const subjectMaterials = computed(() =>
       materialTypeFilter.value === "all" ||
       material.type === materialTypeFilter.value;
     const matchesText =
-      matchesSearch(material.title) || matchesSearch(material.text);
+      matchesSearch(material.title) ||
+      (!isReviewDeckMaterial(material) && matchesSearch(material.text));
     return (
       belongsToSubject &&
       material.type !== "video" &&
@@ -299,6 +302,7 @@ function statusLabel(status: StudyStatus): string {
 }
 
 function materialTypeLabel(material: Material): string {
+  if (isReviewDeckMaterial(material)) return "Revisão espaçada";
   if (isFlashcardSessionMaterial(material)) return "Sessão de flashcards";
   if (isMindmapMaterial(material)) return "Mapa mental";
   return (

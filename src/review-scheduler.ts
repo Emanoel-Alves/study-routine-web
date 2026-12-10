@@ -5,6 +5,10 @@ export type ReviewRating = "again" | "hard" | "good" | "easy";
 const minute = 60;
 const day = 24 * 60 * minute;
 
+export interface ReviewScheduleOptions {
+  maxIntervalSeconds?: number;
+}
+
 export function createReviewFlashcards(
   cards: Pick<Flashcard, "question" | "answer">[],
   now = new Date(),
@@ -17,6 +21,7 @@ export function createReviewFlashcards(
     easeFactor: 2.5,
     dueAt: now.toISOString(),
     lastReviewedAt: null,
+    ratingCounts: { again: 0, hard: 0, good: 0, easy: 0 },
   }));
 }
 
@@ -24,6 +29,7 @@ export function scheduleReview(
   card: ReviewFlashcard,
   rating: ReviewRating,
   now = new Date(),
+  options: ReviewScheduleOptions = {},
 ): ReviewFlashcard {
   let intervalSeconds: number;
   let repetitions = card.repetitions;
@@ -59,6 +65,11 @@ export function scheduleReview(
     easeFactor += 0.15;
   }
 
+  intervalSeconds = Math.min(
+    intervalSeconds,
+    options.maxIntervalSeconds ?? Number.POSITIVE_INFINITY,
+  );
+
   return {
     ...card,
     repetitions,
@@ -66,6 +77,10 @@ export function scheduleReview(
     easeFactor,
     dueAt: new Date(now.getTime() + intervalSeconds * 1000).toISOString(),
     lastReviewedAt: now.toISOString(),
+    ratingCounts: {
+      ...card.ratingCounts,
+      [rating]: card.ratingCounts[rating] + 1,
+    },
   };
 }
 
@@ -85,7 +100,8 @@ export function previewReviewInterval(
   card: ReviewFlashcard,
   rating: ReviewRating,
   now = new Date(),
+  options: ReviewScheduleOptions = {},
 ): string {
-  const scheduled = scheduleReview(card, rating, now);
+  const scheduled = scheduleReview(card, rating, now, options);
   return formatReviewInterval(scheduled.intervalSeconds);
 }

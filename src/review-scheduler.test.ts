@@ -16,6 +16,7 @@ const newCard: ReviewFlashcard = {
   easeFactor: 2.5,
   dueAt: "2026-12-06T12:00:00.000Z",
   lastReviewedAt: null,
+  ratingCounts: { again: 0, hard: 0, good: 0, easy: 0 },
 };
 
 describe("spaced review scheduler", () => {
@@ -41,10 +42,29 @@ describe("spaced review scheduler", () => {
     expect(Date.parse(again.dueAt) - now.getTime()).toBe(30_000);
     expect(again.repetitions).toBe(0);
     expect(again.lastReviewedAt).toBe(now.toISOString());
+    expect(again.ratingCounts.again).toBe(1);
 
     const hard = scheduleReview(card, "hard", now);
     expect(Date.parse(hard.dueAt) - now.getTime()).toBe(6 * 60_000);
     expect(hard.repetitions).toBe(1);
+    expect(hard.ratingCounts.hard).toBe(1);
+  });
+
+  it("limits intervals when combined performance indicates a topic needs reinforcement", () => {
+    const now = new Date("2026-12-06T12:00:00.000Z");
+    const scheduled = scheduleReview(newCard, "easy", now, {
+      maxIntervalSeconds: 24 * 60 * 60,
+    });
+
+    expect(scheduled.intervalSeconds).toBe(24 * 60 * 60);
+    expect(Date.parse(scheduled.dueAt) - now.getTime()).toBe(
+      24 * 60 * 60 * 1000,
+    );
+    expect(
+      previewReviewInterval(newCard, "easy", now, {
+        maxIntervalSeconds: 24 * 60 * 60,
+      }),
+    ).toBe("1 dia");
   });
 
   it("formats learned intervals in minutes, hours, and days", () => {
