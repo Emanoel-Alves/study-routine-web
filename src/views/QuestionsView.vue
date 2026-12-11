@@ -6,6 +6,7 @@ import ConfirmDialog from "../components/ConfirmDialog.vue";
 import { currentUser, logout } from "../auth";
 import { requestConfirmation } from "../confirm-dialog";
 import { getContent, type ContentSnapshot, type Topic } from "../content";
+import { renderMarkdown } from "../markdown";
 import {
   createQuestion,
   deleteQuestion,
@@ -1039,7 +1040,9 @@ onMounted(loadQuestions);
             class="question-explanation"
           >
             <h3>Explicação</h3>
-            <p>{{ question.explanation }}</p>
+            <!-- eslint-disable vue/no-v-html -- renderMarkdown sanitizes the HTML -->
+            <p v-html="renderMarkdown(question.explanation)"></p>
+            <!-- eslint-enable vue/no-v-html -->
           </section>
           <p
             v-else-if="attemptFor(question.id).checked"

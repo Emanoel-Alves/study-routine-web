@@ -3,7 +3,7 @@ import { createMemoryHistory, createRouter, RouterView } from "vue-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Fragment, defineComponent, h } from "vue";
 import { currentUser, logout } from "../auth";
-import { serializeReviewDeck } from "../content";
+import { serializeFlashcardSession, serializeReviewDeck } from "../content";
 import { activeStudyTimer, resetStudyTimer } from "../study-timer";
 import ActiveStudyTimer from "../components/ActiveStudyTimer.vue";
 import PlanningView from "./PlanningView.vue";
@@ -295,6 +295,23 @@ describe("PlanningView timer", () => {
                 thumbnailUrl: "",
               },
               {
+                id: "flashcard-session-1",
+                subjectId: "subject-1",
+                topicId: "topic-1",
+                title: "Flashcards: Modelagem relacional",
+                type: "document",
+                url: "",
+                text: serializeFlashcardSession([
+                  {
+                    id: "flashcard-1",
+                    question: "O que representa uma relação?",
+                    answer: "Uma tabela de tuplas.",
+                  },
+                ]),
+                professor: "",
+                thumbnailUrl: "",
+              },
+              {
                 id: "mindmap-1",
                 subjectId: "subject-1",
                 topicId: "topic-1",
@@ -411,7 +428,7 @@ describe("PlanningView timer", () => {
 
     const topicMaterials = wrapper.get(".planned-topic-materials");
     expect((topicMaterials.element as HTMLDetailsElement).open).toBe(false);
-    expect(topicMaterials.text()).toContain("Materiais (5)");
+    expect(topicMaterials.text()).toContain("Materiais (6)");
     await topicMaterials.get("summary").trigger("click");
     expect(topicMaterials.text()).toContain("Aula de modelagem");
     expect(topicMaterials.text()).toContain("Prof. Dados");
@@ -423,6 +440,18 @@ describe("PlanningView timer", () => {
     expect(topicMaterials.text()).not.toContain("study-routine-review:v1");
     expect(topicMaterials.get(".planned-review-link").attributes("href")).toBe(
       "/review?topicId=topic-1",
+    );
+    expect(topicMaterials.text()).toContain("Sessão de flashcards");
+    expect(topicMaterials.text()).toContain("Flashcards: Modelagem relacional");
+    expect(topicMaterials.text()).not.toContain("study-routine-flashcards:v1");
+    await topicMaterials
+      .get(".planned-flashcard-session summary")
+      .trigger("click");
+    expect(topicMaterials.get(".flashcard-session").text()).toContain(
+      "O que representa uma relação?",
+    );
+    expect(topicMaterials.get(".flashcard-session").text()).toContain(
+      "Cartão 1 de 1",
     );
     expect(topicMaterials.text()).toContain(
       "Mapa mental: Modelagem relacional",

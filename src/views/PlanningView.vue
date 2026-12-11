@@ -11,13 +11,16 @@ import { RouterLink, useRouter } from "vue-router";
 import { currentUser, logout } from "../auth";
 import AppSelect from "../components/AppSelect.vue";
 import ConfirmDialog from "../components/ConfirmDialog.vue";
+import FlashcardSession from "../components/FlashcardSession.vue";
 import MaterialPreview from "../components/MaterialPreview.vue";
 import MermaidPreview from "../components/MermaidPreview.vue";
 import { requestConfirmation } from "../confirm-dialog";
 import {
   getContent,
+  isFlashcardSessionMaterial,
   isMindmapMaterial,
   isReviewDeckMaterial,
+  parseFlashcardSession,
   parseReviewDeck,
   type ContentSnapshot,
   type Material,
@@ -383,6 +386,7 @@ function materialsForTopic(topicId: string): Material[] {
 
 function materialTypeLabel(material: Material): string {
   if (isReviewDeckMaterial(material)) return "Revisão espaçada";
+  if (isFlashcardSessionMaterial(material)) return "Sessão de flashcards";
   if (isMindmapMaterial(material)) return "Mapa mental";
   const labels: Record<Material["type"], string> = {
     video: "Videoaula",
@@ -399,6 +403,11 @@ function materialTypeLabel(material: Material): string {
 function reviewCardSummary(material: Material): string {
   const count = parseReviewDeck(material.text)?.length ?? 0;
   return `${count} ${count === 1 ? "cartão" : "cartões"} para revisar`;
+}
+
+function flashcardSessionSummary(material: Material): string {
+  const count = parseFlashcardSession(material.text)?.length ?? 0;
+  return `${count} ${count === 1 ? "cartão" : "cartões"}`;
 }
 
 function hasActiveQuestions(topicId: string): boolean {
@@ -1876,6 +1885,22 @@ function handleStudySessionUpdated(): void {
                               Abrir revisão
                             </RouterLink>
                           </template>
+                          <template
+                            v-else-if="isFlashcardSessionMaterial(material)"
+                          >
+                            <small>{{
+                              flashcardSessionSummary(material)
+                            }}</small>
+                            <details class="planned-flashcard-session">
+                              <summary>Estudar sessão de flashcards</summary>
+                              <FlashcardSession
+                                :cards="
+                                  parseFlashcardSession(material.text) ?? []
+                                "
+                                :title="material.title"
+                              />
+                            </details>
+                          </template>
                           <details v-else-if="isMindmapMaterial(material)">
                             <summary>Visualizar mapa mental</summary>
                             <MermaidPreview
@@ -1967,7 +1992,34 @@ function handleStudySessionUpdated(): void {
                         <small v-if="material.professor">
                           Professor: {{ material.professor }}
                         </small>
-                        <details v-if="isMindmapMaterial(material)">
+                        <template v-if="isReviewDeckMaterial(material)">
+                          <small>{{ reviewCardSummary(material) }}</small>
+                          <RouterLink
+                            v-if="material.topicId"
+                            class="planned-review-link"
+                            :to="{
+                              name: 'review',
+                              query: { topicId: material.topicId },
+                            }"
+                          >
+                            Abrir revisão
+                          </RouterLink>
+                        </template>
+                        <template
+                          v-else-if="isFlashcardSessionMaterial(material)"
+                        >
+                          <small>{{ flashcardSessionSummary(material) }}</small>
+                          <details class="planned-flashcard-session">
+                            <summary>Estudar sessão de flashcards</summary>
+                            <FlashcardSession
+                              :cards="
+                                parseFlashcardSession(material.text) ?? []
+                              "
+                              :title="material.title"
+                            />
+                          </details>
+                        </template>
+                        <details v-else-if="isMindmapMaterial(material)">
                           <summary>Visualizar mapa mental</summary>
                           <MermaidPreview
                             :code="material.text"

@@ -363,6 +363,77 @@ describe("QuestionsView", () => {
     expect(wrapper.find(".question-source a").exists()).toBe(false);
   });
 
+  it("links generated questions to their reference source when available", async () => {
+    currentUser.value = { id: "user-1", email: "student@example.com" };
+    const generatedQuestion = {
+      ...question,
+      source: {
+        ...question.source,
+        name: "Guia de ETL e ELT",
+        url: "https://example.com/etl-elt",
+      },
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        if (String(input).endsWith("/api/content")) {
+          return response({
+            subjects: [],
+            topics: [],
+            materials: [],
+          });
+        }
+        return response([generatedQuestion]);
+      }),
+    );
+
+    const wrapper = await mountQuestionsView();
+    const sourceLink = wrapper.get(".question-source a");
+
+    expect(sourceLink.text()).toContain("Guia de ETL e ELT");
+    expect(sourceLink.attributes("href")).toBe("https://example.com/etl-elt");
+  });
+
+  it("renders generated explanation citations as links", async () => {
+    currentUser.value = { id: "user-1", email: "student@example.com" };
+    const generatedQuestion = {
+      ...question,
+      explanation:
+        "O texto [[3]](<https://example.com/material>) explica o conceito.",
+      attempts: [
+        {
+          selectedOption: 1,
+          isCorrect: false,
+          attemptedAt: new Date().toISOString(),
+        },
+      ],
+      source: {
+        ...question.source,
+        name: "Gerada pela IA",
+        url: "",
+      },
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        if (String(input).endsWith("/api/content")) {
+          return response({
+            subjects: [],
+            topics: [],
+            materials: [],
+          });
+        }
+        return response([generatedQuestion]);
+      }),
+    );
+
+    const wrapper = await mountQuestionsView();
+    const citation = wrapper.get(".question-explanation a");
+
+    expect(citation.text()).toBe("[3]");
+    expect(citation.attributes("href")).toBe("https://example.com/material");
+  });
+
   it("summarizes latest answers and prioritizes topics with errors", async () => {
     currentUser.value = { id: "user-1", email: "student@example.com" };
     const secondQuestion = {
