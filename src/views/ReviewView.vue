@@ -122,18 +122,20 @@ const nextScheduledReview = computed(
       )
       .at(0) ?? null,
 );
-const topicReviewAnalysis = computed<Record<string, TopicReviewAnalysis>>(() => {
-  const analysis: Record<string, TopicReviewAnalysis> = {};
-  for (const topic of content.value.topics) {
-    analysis[topic.id] = analyzeTopicReview(
-      questions.value.filter((question) => question.topicId === topic.id),
-      reviewCards.value
-        .filter((item) => item.topic.id === topic.id)
-        .map((item) => item.card),
-    );
-  }
-  return analysis;
-});
+const topicReviewAnalysis = computed<Record<string, TopicReviewAnalysis>>(
+  () => {
+    const analysis: Record<string, TopicReviewAnalysis> = {};
+    for (const topic of content.value.topics) {
+      analysis[topic.id] = analyzeTopicReview(
+        questions.value.filter((question) => question.topicId === topic.id),
+        reviewCards.value
+          .filter((item) => item.topic.id === topic.id)
+          .map((item) => item.card),
+      );
+    }
+    return analysis;
+  },
+);
 const currentTopicId = computed(
   () => selectedTopicId.value || currentItem.value?.topic.id || "",
 );
@@ -794,13 +796,14 @@ onBeforeUnmount(() => {
             <p v-else>Nenhuma questão respondida neste tópico ainda.</p>
             <p>
               Flashcards desde esta atualização:
-              {{ currentTopicAnalysis?.againAndHardRatings }} marcações como
-              “De novo” ou “Difícil” e
-              {{ currentTopicAnalysis?.goodAndEasyRatings }} como “Bom” ou “Fácil”.
+              {{ currentTopicAnalysis?.againAndHardRatings }} marcações como “De
+              novo” ou “Difícil” e
+              {{ currentTopicAnalysis?.goodAndEasyRatings }} como “Bom” ou
+              “Fácil”.
             </p>
             <p v-if="currentTopicAnalysis?.needsReinforcement">
-              Nas próximas avaliações, os intervalos deste tópico serão limitados
-              a 1 dia para reforçar o conteúdo.
+              Nas próximas avaliações, os intervalos deste tópico serão
+              limitados a 1 dia para reforçar o conteúdo.
             </p>
             <p v-else-if="currentTopicAnalysis?.questionDifficulty">
               As questões mostram baixo acerto, mas as marcações de dificuldade
@@ -808,9 +811,7 @@ onBeforeUnmount(() => {
               os dois sinais apontam dificuldade.
             </p>
             <p v-else-if="currentTopicAnalysis?.reviewDifficulty">
-              <template
-                v-if="!currentTopicAnalysis.questionSampleSufficient"
-              >
+              <template v-if="!currentTopicAnalysis.questionSampleSufficient">
                 Faltam
                 {{
                   reinforcementQuestionSampleSize -
@@ -826,10 +827,12 @@ onBeforeUnmount(() => {
             <p v-else-if="!currentTopicAnalysis?.combinedAnalysisAvailable">
               Para combinar os sinais, responda pelo menos
               {{ reinforcementQuestionSampleSize }} questões e avalie
-              flashcards. Os contadores atuais: {{
-                currentTopicAnalysis?.answeredQuestions
-              }}/{{ reinforcementQuestionSampleSize }} questões e
-              {{ currentTopicAnalysis?.totalRatings }} ratings registrados.
+              flashcards. Os contadores atuais:
+              {{ currentTopicAnalysis?.answeredQuestions }}/{{
+                reinforcementQuestionSampleSize
+              }}
+              questões e {{ currentTopicAnalysis?.totalRatings }} ratings
+              registrados.
             </p>
             <p v-else>
               Com os dados atuais, questões e ratings não indicam dificuldade ao

@@ -113,10 +113,7 @@ function reviewMaterial(
   };
 }
 
-function answeredQuestion(
-  id: string,
-  isCorrect: boolean,
-): StudyQuestion {
+function answeredQuestion(id: string, isCorrect: boolean): StudyQuestion {
   return {
     id,
     subjectId: "subject-1",

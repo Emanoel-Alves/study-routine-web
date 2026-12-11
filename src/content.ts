@@ -216,9 +216,7 @@ function isReviewRatingCounts(value: unknown): value is ReviewRatingCounts {
   if (!isRecord(value)) return false;
   return (["again", "hard", "good", "easy"] as const).every((rating) => {
     const count = value[rating];
-    return (
-      typeof count === "number" && Number.isInteger(count) && count >= 0
-    );
+    return typeof count === "number" && Number.isInteger(count) && count >= 0;
   });
 }
 

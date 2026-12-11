@@ -604,7 +604,6 @@ async function logoutAndReturnToLogin(): Promise<void> {
           </button>
         </div>
       </template>
-
     </main>
     <ConfirmDialog />
   </div>

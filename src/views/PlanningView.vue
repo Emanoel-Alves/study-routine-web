@@ -1876,9 +1876,7 @@ function handleStudySessionUpdated(): void {
                               Abrir revisão
                             </RouterLink>
                           </template>
-                          <details
-                            v-else-if="isMindmapMaterial(material)"
-                          >
+                          <details v-else-if="isMindmapMaterial(material)">
                             <summary>Visualizar mapa mental</summary>
                             <MermaidPreview
                               :code="material.text"
